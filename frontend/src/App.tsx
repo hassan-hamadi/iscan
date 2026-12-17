@@ -20,7 +20,7 @@ export function App() {
   const page = route.slice(1).split('/')[0]
   const [section, title] = tabs.find(([name]) => name === page) ?? tabs[0]
   const match = section === 'reports'
-    ? /^#reports\/(\d+)(?:\/(\d+))?$/.exec(route)
+    ? /^#reports\/(\d+)(?:\/(result\/)?(\d+))?$/.exec(route)
     : /^#review\/(\d+)$/.exec(route)
   const reportId = match?.[1]
 
@@ -39,6 +39,10 @@ export function App() {
     else if (section === 'review') lastReview.current = '#review'
   }, [section, title, reportId])
 
+  function handleDeleteReport(id: number) {
+    if (lastReview.current === '#review/' + id) lastReview.current = '#review'
+  }
+
   return <>
     <header><div className="topbar">
       <div className="brand"><ScanLine/>iscan</div>
@@ -54,10 +58,12 @@ export function App() {
       <div className="connection"><HardDrive/>Local</div>
     </div></header>
     {reportId && <ReportPage key={reportId} id={reportId}
-      index={section === 'reports' ? Number(match?.[2] ?? 0) : undefined}/>}
+      detail={section === 'reports'}
+      legacyLink={!!match?.[3] && !match[2]}
+      resultId={match?.[3] ? Number(match[3]) : undefined}/>}
     {!reportId && section === 'review' && <LatestReview/>}
-    {!reportId && section === 'reports' && <Library/>}
-    {section === 'history' && <ReportHistory/>}
+    {!reportId && section === 'reports' && <Library onDeleted={handleDeleteReport}/>}
+    {section === 'history' && <ReportHistory onDeleted={handleDeleteReport}/>}
     {(section === 'graph' || section === 'questions') &&
       <Preview title={title} graph={section === 'graph'}/>}
   </>

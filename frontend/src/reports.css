@@ -20,8 +20,7 @@ a.link:hover { color: var(--text) }
 .library .panelTitle svg, .reportRow svg { color: var(--muted) }
 .importForm fieldset { border: 0; padding: 0; margin: 0; min-width: 0 }
 .importForm label { display: block; margin-bottom: 22px }
-.importForm label small { margin-left: 4px; font-weight: 400 }
-.importForm input[type=text], .filePicker {
+.importForm label small, .importForm input[type=text], .filePicker {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -38,9 +37,10 @@ a.link:hover { color: var(--text) }
 .filePicker strong { margin-left: auto; color: var(--text); font-weight: 550 }
 .filePicker input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer }
 .filePicker:hover { border-color: #757b77 }
-.filePicker:focus-within, .reports :focus-visible { outline: 2px solid var(--text); outline-offset: 2px }
+.filePicker:focus-within, .searchBox:focus-within, .reports :focus-visible { outline: 2px solid var(--text); outline-offset: 2px }
 .importForm details label { margin-top: 14px }
 .importForm summary { color: var(--body) }
+.importForm .pickerFallback { margin: -12px 0 22px }
 .importForm p, .emptyReports p { font-size: 13px; color: var(--muted); margin: 18px 0 }
 .importForm [role=alert] { color: var(--red) }
 .importForm .primary { width: 100% }
@@ -55,9 +55,37 @@ a.link:hover { color: var(--text) }
 }
 .emptyReports > svg { color: var(--muted); width: 34px; height: 34px; stroke-width: 1.4; margin-bottom: 16px }
 .emptyReports p { margin: 7px 0 20px }
-.reports .reportRow { gap: 14px; padding: 20px 24px; border-bottom: 1px solid var(--stroke) }
-.reportRow:last-child { border: 0 }
-.reportRow span { display: grid; gap: 6px; flex: 1; min-width: 0 }
+.savedRow {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--stroke);
+}
+.savedRow:last-child { border: 0 }
+.savedRow .reportRow { flex: 1; min-width: 0 }
+.rowActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px 0 8px;
+  flex: none;
+}
+.iconButton {
+  padding: 8px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.iconButton:hover { color: var(--red); background: var(--hover) }
+.dangerButton {
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 149, 139, 0.45);
+  border-radius: 6px;
+  color: var(--red);
+  font-size: 12.5px;
+}
+.dangerButton:hover:not(:disabled) { background: rgba(255, 149, 139, 0.12) }
+.reports .reportRow { gap: 14px; padding: 20px 24px }
+.resultRows .reportRow:not(:last-child) { border-bottom: 1px solid var(--stroke) }
+.reportRow > span { display: grid; gap: 6px; flex: 1; min-width: 0 }
 .reportRow strong { font-weight: 540 }
 .reportRow > small { flex: none }
 .reportRow:hover { background: var(--hover) }
@@ -69,6 +97,149 @@ a.link:hover { color: var(--text) }
 .resultRows { position: relative; max-height: 58vh; overflow: auto }
 .lineReference { padding: 12px 16px 0; color: var(--muted); font-size: 12px }
 .detail .inside > small { display: block; margin-top: 14px }
+.metaTags { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px }
+.metaTags span {
+  padding: 4px 10px;
+  border: 1px solid var(--stroke);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--body);
+  font-size: 12px;
+  font-family: monospace;
+}
+.hints {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.hints h4 { margin: 0 0 8px; font-size: 13px; font-weight: 570; color: var(--text) }
+.hints ul { margin: 0; padding-left: 18px; color: var(--body); font-size: 13px; line-height: 1.6 }
+.hints li + li { margin-top: 4px }
+.workflowMeta, .detailHeaderMeta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+.copyLocation {
+  margin-left: auto;
+  padding: 4px 9px;
+  border: 1px solid var(--stroke);
+  border-radius: 5px;
+  font: 520 11.5px 'Inter Variable', sans-serif;
+  color: var(--muted);
+  gap: 5px;
+}
+.copyLocation:hover { color: var(--text); background: var(--hover) }
+.copyLocation svg, .triageBadge svg { width: 13px; height: 13px }
+.triageBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font: 550 11.5px 'Inter Variable', sans-serif;
+  border: 1px solid var(--stroke);
+}
+.triageBadge.matches_policy { color: var(--green); border-color: rgba(118, 212, 162, 0.4); background: rgba(118, 212, 162, 0.1) }
+.triageBadge.conflicts_with_policy { color: var(--red); border-color: rgba(255, 149, 139, 0.45); background: rgba(255, 149, 139, 0.1) }
+.triageBadge.open_question { color: var(--amber); border-color: rgba(255, 192, 101, 0.45); background: rgba(255, 192, 101, 0.1) }
+.triagePanel {
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.triageHeader { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px }
+.triageHeader h4 { margin: 0; font-size: 13.5px; font-weight: 570; color: var(--text) }
+.triageChoices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px }
+.triageChoice {
+  padding: 7px 11px;
+  border: 1px solid #404442;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--body);
+  background: var(--card);
+}
+.triageChoice svg { width: 14px; height: 14px }
+.triageChoice:hover:not(:disabled) { border-color: #757b77; color: var(--text) }
+.triageChoice[aria-pressed=true] { border-color: var(--text); color: var(--text); background: #262928 }
+.triageChoice.matches_policy[aria-pressed=true] { border-color: var(--green); color: var(--green); background: rgba(118, 212, 162, 0.12) }
+.triageChoice.conflicts_with_policy[aria-pressed=true] { border-color: var(--red); color: var(--red); background: rgba(255, 149, 139, 0.12) }
+.triageChoice.open_question[aria-pressed=true] { border-color: var(--amber); color: var(--amber); background: rgba(255, 192, 101, 0.12) }
+.triageNote { display: block }
+.triageNote textarea {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid #404442;
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+  font: 400 13px/1.55 'Inter Variable', sans-serif;
+  resize: vertical;
+}
+.triageFooter { display: flex; justify-content: flex-end; margin-top: 12px }
+.triageFooter .primary { padding: 9px 14px }
+.filterBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+.searchBox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid #404442;
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--muted);
+}
+.searchBox input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  padding: 10px 0;
+  background: transparent;
+  color: var(--text);
+  font: 400 13px 'Inter Variable', sans-serif;
+  outline: none;
+}
+.filterBar select {
+  padding: 10px 12px;
+  border: 1px solid #404442;
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+  font: 400 13px 'Inter Variable', sans-serif;
+}
+.workflowGroup + .workflowGroup { margin-top: 22px }
+.groupHeading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0 0 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--stroke);
+}
+.groupHeading strong { font: 550 13px monospace; color: var(--body) }
+.groupDivider {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--stroke);
+  font: 540 12px monospace;
+  color: var(--muted);
+}
 .reports .warning { color: var(--amber) }
 .detail .warning { margin: 12px 16px; font-size: 13px }
 @media (max-width: 850px) {

@@ -180,8 +180,9 @@ pre {
   max-height: 46vh;
   tab-size: 4;
 }
-code span { display: block; min-height: 1.8em; padding-right: 12px }
-code span:before {
+pre code { display: inline-block; min-width: 100% }
+code > span { display: block; min-height: 1.8em; padding-right: 12px }
+code > span:before {
   display: inline-block;
   width: 5ch;
   margin-right: 16px;
@@ -190,6 +191,29 @@ code span:before {
   user-select: none;
   color: #818682;
 }
+code > span.matchLine {
+  background: rgba(118, 212, 162, 0.12);
+  box-shadow: inset 3px 0 var(--green);
+  color: var(--text);
+}
+code > span.matchLine:before {
+  color: var(--green);
+  font-weight: 600;
+}
+mark.matchSpan {
+  background: rgba(118, 212, 162, 0.28);
+  color: inherit;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgba(118, 212, 162, 0.45);
+}
+.hljs-keyword, .hljs-selector-tag, .hljs-meta-keyword { color: #d2a8ff }
+.hljs-string, .hljs-regexp, .hljs-addition { color: #98d8b0 }
+.hljs-number, .hljs-literal, .hljs-symbol { color: #f0b97a }
+.hljs-title, .hljs-section, .hljs-name { color: #8ec5fc }
+.hljs-comment, .hljs-quote, .hljs-doctag { color: #7c847f; font-style: italic }
+.hljs-variable, .hljs-template-variable, .hljs-attr, .hljs-attribute, .hljs-params { color: #e3c08d }
+.hljs-built_in, .hljs-type, .hljs-meta { color: #88d4d4 }
+.hljs-deletion { color: var(--red) }
 label { font-size: 13px; font-weight: 550 }
 summary { cursor: pointer; font-size: 13px; margin-top: 12px }
 
