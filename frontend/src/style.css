@@ -39,7 +39,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 3px;
 }
-button, .brand, nav, .connection, .heading, .panelTitle, .file, .topbar {
+button, .brand, nav, .projectPicker, .heading, .panelTitle, .file, .topbar {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -47,10 +47,10 @@ button, .brand, nav, .connection, .heading, .panelTitle, .file, .topbar {
 
 header { border-bottom: 1px solid var(--stroke) }
 .topbar, main { width: min(91%, 1180px); margin: auto }
-.topbar { height: 70px; gap: 36px }
+.topbar { height: 70px; gap: 22px }
 .brand { font-size: 23px; font-weight: 660; letter-spacing: -.055em }
 .brand svg { width: 25px; height: 25px; stroke-width: 2.2 }
-nav { gap: 5px }
+nav { gap: 5px; margin-left: auto }
 nav button {
   white-space: nowrap;
   color: var(--muted);
@@ -67,7 +67,7 @@ nav [aria-current] {
   border-color: #3f4240;
 }
 nav svg { width: 17px; height: 17px }
-.connection { margin-left: auto; font-size: 13px; color: var(--muted) }
+.projectPicker { min-width: 0; color: var(--muted) }
 [role=alert] { color: var(--red) }
 main { padding-top: 42px }
 .secondary:hover { background: var(--hover) }
@@ -124,19 +124,19 @@ section {
   gap: 10px;
   --connector: #767b78;
 }
-.step.pending::before, .step.pending::after {
+.step:not(:first-child)::before, .step:not(:first-child)::after {
   content: '';
   position: absolute;
   pointer-events: none;
   top: 50%;
 }
-.step.pending::before {
+.step:not(:first-child)::before {
   left: calc(-1 * var(--link-length) - 1px);
   width: calc(var(--link-length) - 7px);
   border-top: 2px dashed var(--connector);
   transform: translateY(-50%);
 }
-.step.pending::after {
+.step:not(:first-child)::after {
   left: -8px;
   border: 5px solid transparent;
   border-left: 8px solid var(--connector);
@@ -223,7 +223,7 @@ summary { cursor: pointer; font-size: 13px; margin-top: 12px }
   .topbar { gap: 22px }
   nav button { padding: 0 9px }
 }
-@media (max-width: 900px) {
+@media (max-width: 1190px) {
   .topbar { flex-wrap: wrap; height: auto; gap: 12px; padding: 14px 0 10px }
   nav { order: 3; width: 100%; gap: 4px; overflow-x: auto }
   nav button { font-size: 13px; gap: 6px }
@@ -232,7 +232,7 @@ summary { cursor: pointer; font-size: 13px; margin-top: 12px }
 @media (max-width: 960px) {
   .path { --link-length: 26px; grid-template-columns: 1fr }
   .step { padding: 10px 14px; gap: 12px }
-  .step.pending::before {
+  .step:not(:first-child)::before {
     top: calc(-1 * var(--link-length) - 1px);
     left: 26px;
     width: 0;
@@ -241,7 +241,7 @@ summary { cursor: pointer; font-size: 13px; margin-top: 12px }
     border-left: 2px dashed var(--connector);
     transform: translateX(-50%);
   }
-  .step.pending::after {
+  .step:not(:first-child)::after {
     top: -5px;
     left: 26px;
     transform: translate(-50%, -50%) rotate(90deg);

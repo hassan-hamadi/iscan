@@ -1,0 +1,44 @@
+.evidenceStep > svg:first-child { width: 21px; height: 21px; color: var(--body) }
+.evidenceStep > svg.needsReview { color: var(--amber) }
+.evidencePanel { scroll-margin-top: 22px }
+.evidencePanel p { font-size: 13px; color: var(--muted); margin: 8px 0 0 }
+.evidencePanel [role=alert] { color: var(--red) }
+.evidenceTitle, .evidenceTitle h4, .evidenceActions, .quoteStatus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.evidenceTitle { justify-content: space-between }
+.evidenceTitle h4 { margin: 0; font-size: 13.5px; font-weight: 570 }
+.evidenceTitle strong { font-size: 14px; font-weight: 550 }
+.evidenceActions { gap: 16px; margin-top: 14px }
+.evidenceActions .primary { padding: 9px 14px }
+.evidencePanel .link { color: var(--body) }
+.evidenceItem, .quoteForm { border-top: 1px solid var(--stroke); margin-top: 16px; padding-top: 16px }
+.quoteForm .triageNote:not(:first-child) { margin-top: 14px }
+.quoteForm fieldset > .link { margin-top: 8px; font-size: 12px }
+.quoteStatus { font-size: 12px; gap: 5px; color: var(--body) }
+.quoteStatus.matched { color: var(--green) }
+.quoteStatus.unmatched { color: var(--amber) }
+.quoteStatus.failed { color: var(--red) }
+.evidenceItem blockquote, .pastQuote, .evidenceText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  font-size: 13px;
+  max-height: 200px;
+  overflow: auto;
+  color: var(--body);
+}
+.evidenceItem blockquote { margin: 12px 0; border-left: 2px solid #606764; padding-left: 12px }
+.evidenceText { padding: 12px; margin-block: 10px; background: var(--card); border-radius: 5px }
+.evidenceText mark { background: #375947; color: var(--text) }
+.checkEntry { display: grid; gap: 6px; margin-top: 12px; padding: 10px; background: var(--card); border-radius: 6px }
+.evidenceHistory { margin-top: 24px }
+.evidenceHistory .reportRow + .reportRow { border-top: 1px solid var(--stroke) }
+.evidenceHistory .reportRow > .quoteStatus { display: inline-flex; flex: none; max-width: 45% }
+@media (max-width: 560px) {
+  .evidenceHistory .reportRow { flex-wrap: wrap }
+  .evidenceHistory .reportRow > .quoteStatus { order: 3; min-width: 100%; padding-left: 24px }
+}

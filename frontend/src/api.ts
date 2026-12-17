@@ -1,0 +1,17 @@
+export async function request<T = void>(
+  path: string, method = 'GET', data?: object,
+  fallback = 'Could not complete the request. Check your settings and try again.',
+): Promise<T> {
+  const response = await fetch('/api/' + path, {
+    method, cache: 'no-store',
+    headers: data ? {'Content-Type': 'application/json'} : {},
+    body: data ? JSON.stringify(data) : undefined,
+  })
+  if (!response.ok) {
+    const error = await response.json().catch(() => null)
+    const detail = typeof error?.detail === 'string' ? error.detail : ''
+    throw new Error(detail || fallback)
+  }
+  if (response.status === 204) return undefined as T
+  return response.json()
+}

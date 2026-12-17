@@ -47,3 +47,17 @@ coverage/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Local evaluation runs and human grading
+/evaluation/runs/
+/evaluation/grades/
+grades-*.json
+
+# Local imported reports
+/report.json
+/reports/
+
+# Temporary files
+/tmp/
+*.tmp
+*.bak

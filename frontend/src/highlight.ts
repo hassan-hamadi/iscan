@@ -20,7 +20,7 @@ const languages = {
 }
 for (const [name, language] of Object.entries(languages)) hljs.registerLanguage(name, language)
 
-export interface CodeToken {
+interface CodeToken {
   text: string
   className: string
   marked?: boolean

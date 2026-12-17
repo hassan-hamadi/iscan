@@ -1,0 +1,1 @@
+Return one JSON object with exactly four fields. Use "state" for the state string, "summary" for the sentence, "citations" for a nonempty array of unique source ID strings, and "question" for the follow-up string or null. No Markdown or extra text.

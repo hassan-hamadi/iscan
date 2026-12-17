@@ -46,7 +46,7 @@ def resolve_root(checkout_path: str) -> Path:
         raise HTTPException(400, "Enter a valid local checkout folder path.")
     try:
         root = Path(raw).expanduser().resolve(strict=False)
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         raise HTTPException(400, "Enter a valid local checkout folder path.") from exc
     if not root.exists() or not root.is_dir():
         raise HTTPException(400, "Local checkout folder was not found. Check the path and try again.")

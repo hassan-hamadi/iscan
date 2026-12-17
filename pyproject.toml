@@ -2,11 +2,17 @@
 name = "iscan"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1"]
+dependencies = [
+    "fastapi>=0.115,<1",
+    "httpx2>=2,<3",
+    "keyring>=25,<27",
+    "secretstorage>=3.2,<4; sys_platform == 'linux'",
+    "uvicorn>=0.34,<1",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["backend/tests"]
 pythonpath = ["."]
 
 [dependency-groups]
-dev = ["httpx2>=2,<3", "pytest>=8,<10"]
+dev = ["pytest>=8,<10"]

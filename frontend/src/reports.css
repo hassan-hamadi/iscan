@@ -18,9 +18,9 @@ a.link:hover { color: var(--text) }
 }
 .library section { align-self: stretch }
 .library .panelTitle svg, .reportRow svg { color: var(--muted) }
-.importForm fieldset { border: 0; padding: 0; margin: 0; min-width: 0 }
+.importForm fieldset, .quoteForm fieldset { border: 0; padding: 0; margin: 0; min-width: 0 }
 .importForm label { display: block; margin-bottom: 22px }
-.importForm label small, .importForm input[type=text], .filePicker {
+.importForm label small, .importForm input:not([type=file]), .importForm select, .filePicker {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -167,7 +167,7 @@ a.link:hover { color: var(--text) }
 .triageChoice.conflicts_with_policy[aria-pressed=true] { border-color: var(--red); color: var(--red); background: rgba(255, 149, 139, 0.12) }
 .triageChoice.open_question[aria-pressed=true] { border-color: var(--amber); color: var(--amber); background: rgba(255, 192, 101, 0.12) }
 .triageNote { display: block }
-.triageNote textarea {
+.triageNote textarea, .quoteForm input {
   display: block;
   width: 100%;
   margin-top: 8px;
@@ -176,9 +176,9 @@ a.link:hover { color: var(--text) }
   border-radius: 6px;
   background: var(--card);
   color: var(--text);
-  font: 400 13px/1.55 'Inter Variable', sans-serif;
-  resize: vertical;
+  font: 400 13px 'Inter Variable', sans-serif;
 }
+.triageNote textarea { line-height: 1.55; resize: vertical }
 .triageFooter { display: flex; justify-content: flex-end; margin-top: 12px }
 .triageFooter .primary { padding: 9px 14px }
 .filterBar {

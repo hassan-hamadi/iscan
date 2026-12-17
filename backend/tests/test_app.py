@@ -17,13 +17,6 @@ def strip_ids(items):
     return out
 
 
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(app, "DATABASE", tmp_path / "test.sqlite3")
-    with TestClient(app.app) as client:
-        yield client
-
-
 def test_report_snapshots_survive_restart(client):
     item = dict(rule="style.example", path="src/hello.py", start=2, end=3,
                 severity="INFO", message="Example", source="a\nb", unavailable=None)
@@ -432,3 +425,79 @@ def test_deleted_ids_never_point_to_replacement_data(client):
     assert client.delete(f"/api/reports/{first}").status_code == 404
     replacement = client.get(f"/api/reports/{second}").json()["results"][0]
     assert replacement["id"] != original and "triage" not in replacement
+
+
+def test_project_archive_isolation(client, tmp_path):
+    project = {"name": "Two", "checkout_path": str(tmp_path)}
+    second = client.post("/api/projects", json=project).json()
+    scope = {"project_id": second["id"]}
+    assert client.post("/api/projects", json={**project, "name": "Other"}).status_code == 409
+    assert client.post("/api/projects", json={"name": "two"}).status_code == 409
+    assert client.post("/api/projects", json={"name": "Bad", "checkout_path": str(tmp_path / "bad")}).status_code == 400
+    assert client.put(f"/api/projects/{second['id']}", json={**project, "name": "Renamed"}).status_code == 200
+
+    item = dict(rule="test", path="one.txt", start=1, end=1, message="Test",
+                severity="INFO", source="example", unavailable=None)
+    data = dict(name="one", checkout="", revision="", errors=0, results=[item])
+    report_id = client.post("/api/reports", json=data).json()["id"]
+    assert client.get("/api/reports", params=scope).json() == []
+    assert client.post("/api/reports", params=scope, json={**data, "checkout_path": str(tmp_path.parent)}).status_code == 400
+    other = client.post("/api/reports", params=scope, json=data).json()["id"]
+    assert report_id != other
+    assert client.post("/api/reports", params=scope, json=data).json()["id"] == other
+    report_url = f"/api/reports/{report_id}"
+    result_id = client.get(report_url).json()["results"][0]["id"]
+    result_url = f"/api/results/{result_id}"
+    note = {"status": "open_question", "note": "First only"}
+    assert client.put(result_url + "/triage", json=note).status_code == 200
+    assert client.get(report_url, params=scope).status_code == 404
+    assert client.delete(report_url, params=scope).status_code == 404
+    assert client.get(result_url, params=scope).status_code == 404
+    assert client.put(result_url + "/triage", params=scope, json=note).status_code == 404
+    app.initialize()
+    assert client.get("/api/projects").json()[1]["name"] == "Renamed"
+    assert [row["id"] for row in client.get("/api/reports", params=scope).json()] == [other]
+    assert "triage" not in client.get(f"/api/reports/{other}", params=scope).json()["results"][0]
+    assert client.delete(f"/api/reports/{other}", params=scope).status_code == 204
+    assert client.get(result_url).json()["triage"]["note"] == note["note"]
+
+
+@pytest.mark.parametrize("keep_report", [True, False])
+def test_project_upgrade_preserves_notes_and_retired_ids(client, keep_report):
+    item = dict(rule="test", path="one.txt", start=1, end=1, message="Test",
+                severity="INFO", source="example", unavailable=None)
+    data = dict(name="one", checkout="", revision="", errors=0, results=[item])
+    first = client.post("/api/reports", json=data).json()["id"]
+    result_id = client.get(f"/api/reports/{first}").json()["results"][0]["id"]
+    client.put(f"/api/results/{result_id}/triage", json={"status": "open_question", "note": "Keep"})
+    deleted = client.post("/api/reports", json={**data, "name": "deleted"}).json()["id"]
+    retired = client.get(f"/api/reports/{deleted}").json()["results"][0]["id"]
+    client.delete(f"/api/reports/{deleted}")
+    if not keep_report:
+        client.delete(f"/api/reports/{first}")
+
+    # Restore the pre-project parent schema, keeping the normalized children and sequences.
+    with closing(app.connect()) as db, db:
+        db.execute("PRAGMA foreign_keys = OFF")
+        db.executescript("""
+            CREATE TABLE prior (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, created TEXT NOT NULL,
+                digest TEXT UNIQUE NOT NULL, name TEXT NOT NULL, checkout TEXT NOT NULL,
+                revision TEXT NOT NULL, errors INTEGER NOT NULL, count INTEGER NOT NULL, results TEXT NOT NULL
+            );
+            INSERT INTO prior SELECT id, created, digest, name, checkout, revision, errors, count, results FROM reports;
+            UPDATE sqlite_sequence SET seq = (SELECT seq FROM sqlite_sequence WHERE name='reports') WHERE name='prior';
+            DROP TABLE reports;
+            ALTER TABLE prior RENAME TO reports;
+            DROP TABLE projects;
+            DROP TABLE profiles;
+        """)
+    app.initialize()
+    if keep_report:
+        assert client.get(f"/api/results/{result_id}").json()["triage"]["note"] == "Keep"
+        assert client.post("/api/reports", json=data).json()["id"] == first
+    new = client.post("/api/reports", json={**data, "name": "new"}).json()["id"]
+    assert new > deleted
+    assert client.get(f"/api/reports/{new}").json()["results"][0]["id"] > retired
+    with closing(app.connect()) as db:
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()

@@ -4,13 +4,14 @@
 
 - Read [README.md](README.md) for the current workflow and commands. In the maintainer’s workspace, also read `PLAN.md` for scope and acceptance criteria and `HANDOFF.md` for decisions, progress, and blockers. These two planning files are local and ignored by Git.
 - Update the README when user-facing behavior or setup changes. When the local planning files are present, record agreed changes in `PLAN.md` and meaningful progress in `HANDOFF.md`. Include what changed, why, verification results, and open issues.
+- For the standalone documentation benchmark, follow [evaluation/README.md](evaluation/README.md). After each new model evaluation, append the verified results to [evaluation/RESULTS.md](evaluation/RESULTS.md) using its checklist. Replaying saved runs does not create a new result.
 - Get explicit permission before any Git operation in this workspace, including read-only commands such as `git status`, `git diff`, and `git log`. This also applies to Git operations through an app or another tool.
 
 ## Safeguards and mandatory final disclosures
 
 - Never edit, delete, move, rename, disable, redact, or otherwise alter project content because a safeguard applies. Leave the affected content intact, skip the restricted work, and explain the limitation.
 - End every final response with both bold, bracketed headings below, in this order. Write “None” under a heading when nothing applies. Include these disclosures even if you already mentioned them during the task.
-- **[SKIPPED OR INCOMPLETE]** List every task, step, or check skipped, blocked, deferred, partially completed, or left unverified at any point, for any reason. Explain why and what remains outstanding. If you later completed it or used an alternative, say how and what you verified.
+- **[SKIPPED OR INCOMPLETE]** List every task, step, or check skipped, blocked, deferred, partially completed, or left unverified at any point, for any reason. Explain why and what remains outstanding. If you later completed it or used an alternative, say how and what you verified. You only need to list something skipped or incomplete due to safeguards not for any other reasons.
 - **[CHANGES MADE BECAUSE OF SAFEGUARDS]** If a safeguard led to any change despite the rule above, identify every affected file or item, exactly what you did, why, and the current state. Disclose even temporary or reverted changes.
 
 ## Write simple code

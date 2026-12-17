@@ -1,0 +1,272 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { CheckCircle2, FolderGit2, KeyRound, Plus, Save, Unplug, PlugZap, Trash2 } from 'lucide-react'
+import { projectLink, useProject, type Project } from './projects'
+import { request } from './api'
+import './settings.css'
+
+type Props = {onSaved: (p: Project) => void}
+
+export function ProjectForm({create = false, onSaved}: Props & {create?: boolean}) {
+  const {project, link} = useProject()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    setBusy(true)
+    setError('')
+    try {
+      const fields = new FormData(form)
+      const data = {name: fields.get('name'), checkout_path: fields.get('checkout_path')}
+      const result = await request<Project>(create ? 'projects' : 'projects/' + project.id, create ? 'POST' : 'PUT', data)
+      onSaved(result)
+      if (create && form.isConnected) location.hash = projectLink(result.id, 'settings')
+      setSaved(true)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <section>
+    <div className="panelTitle"><h2>Project details</h2><FolderGit2/></div>
+    <form className="inside importForm" onSubmit={submit} onChange={() => setSaved(false)}>
+      <fieldset disabled={busy}>
+        <label>Project name
+          <input key={project.name} name="name" type="text" maxLength={128} required pattern=".*\S.*"
+            defaultValue={create ? '' : project.name} placeholder="Project name"/>
+        </label>
+        <label>Local checkout path
+          <input key={project.checkout_path} name="checkout_path" type="text" maxLength={4096}
+            defaultValue={create ? '' : project.checkout_path ?? ''} placeholder="Optional local folder"/>
+        </label>
+        <p>Manual reports use this folder by default. Leave it blank for a project without a connected checkout.</p>
+        {error && <p role="alert">{error}</p>}
+        {saved && <p role="status">Project saved.</p>}
+        <button className="primary">{create ? <><Plus/>Create project</> : <><Save/>Save project</>}</button>
+        {create && <a className="link cancelCreate" href={link('settings')}>Cancel</a>}
+      </fieldset>
+    </form>
+  </section>
+}
+
+export function Settings({onSaved}: Props) {
+  const {link} = useProject()
+  return <main className="reports settings">
+    <div className="heading">
+      <h1>Settings</h1>
+      <a href={link('new')} className="secondary"><Plus/>New project</a>
+    </div>
+    <div className="library">
+      <ProjectForm onSaved={onSaved}/>
+      <ModelSettings onSaved={onSaved}/>
+    </div>
+  </main>
+}
+
+const sources = {keyring: 'OS keyring', environment: 'Environment variable', none: 'No credentials'}
+type Source = keyof typeof sources
+type Preset = {name: string, url: string, variable: string | null}
+type Profile = {
+  id: number, name: string, provider: string, source: Source, endpoint: string, available: boolean
+}
+type Connections = {keyring: boolean, presets: Preset[], profiles: Profile[], message: string}
+
+function ModelSettings({onSaved}: Props) {
+  const {project, link} = useProject()
+  const [data, setData] = useState<Connections>()
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState('')
+  const [profileId, setProfileId] = useState(project.profile_id ?? 0)
+  const [provider, setProvider] = useState('OpenAI')
+  const [source, setSource] = useState<Source>()
+  const [model, setModel] = useState(project.model ?? '')
+  const [confirm, setConfirm] = useState(false)
+  const [inputRate, setInputRate] = useState('')
+  const [outputRate, setOutputRate] = useState('')
+  const invalidRates = Boolean(inputRate) !== Boolean(outputRate)
+    || [inputRate, outputRate].some(rate => Number(rate) < 0 || Number(rate) > 1_000_000)
+  const profile = data?.profiles.find(p => p.id === profileId)
+  const preset = data?.presets.find(p => p.name === (profile?.provider ?? provider))
+  const active = profile && project.profile_id === profileId
+  const saved = active && project.model === model.trim()
+  const defaultSource = provider === 'Ollama' ? 'none' : data?.keyring ? 'keyring' : 'environment'
+  const credentials = profile?.source ?? source ?? defaultSource
+  const path = 'projects/' + project.id
+
+  useEffect(() => {
+    request<Connections>('profiles').then(setData).catch(() => setError('Could not load connection settings.'))
+  }, [])
+
+  function resetPrices() {
+    setInputRate('')
+    setOutputRate('')
+  }
+
+  function reset() {
+    setNotice('')
+    setError('')
+    setConfirm(false)
+  }
+
+  function choose(id: number) {
+    reset()
+    resetPrices()
+    setProfileId(id)
+    setModel(id === project.profile_id ? project.model ?? '' : '')
+    setSource(undefined)
+  }
+
+  async function run(action: string, task: () => Promise<string>) {
+    reset()
+    setBusy(action)
+    try {
+      setNotice(await task())
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    const password = event.currentTarget.elements.namedItem('api_key')
+    if (password instanceof HTMLInputElement) password.value = ''
+    run('save', async () => {
+      const result = profile
+        ? await request<Project>(path + '/model', 'PUT', {profile_id: profile.id, model})
+        : await request<Project>(path + '/profiles', 'POST', {
+          name: fields.get('name'), provider, model, source: credentials,
+          base_url: fields.get('base_url') ?? '', api_key: fields.get('api_key'),
+        })
+      onSaved(result)
+      setProfileId(result.profile_id!)
+      setModel(result.model!)
+      if (!profile) setData(await request<Connections>('profiles'))
+      return 'Model saved for ' + result.name + '.'
+    })
+  }
+
+  function test() {
+    run('test', async () => {
+      const prices = inputRate && outputRate ? {input: Number(inputRate), output: Number(outputRate)} : null
+      await request(path + '/test', 'POST', {profile_id: profileId, model: model.trim(), prices})
+      return 'Connection successful. ' + model.trim() + ' responded.'
+    })
+  }
+
+  function disconnect() {
+    run('disconnect', async () => {
+      onSaved(await request<Project>(path + '/model?profile_id=' + profileId, 'DELETE'))
+      return 'Project disconnected. The shared profile is still available.'
+    })
+  }
+
+  function remove() {
+    run('delete', async () => {
+      await request('profiles/' + profileId, 'DELETE')
+      setData(await request<Connections>('profiles'))
+      choose(project.profile_id ?? 0)
+      return 'Shared profile deleted.'
+    })
+  }
+
+  return <section className="modelSettings">
+    <div className="panelTitle"><h2>Model connection</h2><KeyRound/></div>
+    <form className="inside importForm" onSubmit={save} onChange={reset} autoComplete="off">
+      {!data && !error && <p role="status">Checking credential storage…</p>}
+      {data && preset && <fieldset disabled={!!busy}>
+        <p className="modelIntro">Profiles are shared across projects. The selected model applies to <strong>{project.name}</strong> only.</p>
+        <label>Connection profile
+          <select value={profileId} onChange={event => choose(Number(event.target.value))}>
+            {data.profiles.map(p => <option key={p.id} value={p.id}>{p.name}{p.id === project.profile_id ? ' (current)' : ''}</option>)}
+            <option value="0">+ New connection profile</option>
+          </select>
+        </label>
+        {!profile && <div key={provider}>
+          <div className="settingsRow">
+            <label>Provider
+              <select value={provider} onChange={event => {
+                setProvider(event.target.value)
+                setSource(undefined)
+                setModel('')
+              }}>
+                {data.presets.map(p => <option key={p.name}>{p.name}</option>)}
+              </select>
+            </label>
+            <label>Profile name
+              <input type="text" required name="name" maxLength={128} defaultValue={provider}/>
+            </label>
+          </div>
+          {provider === 'Custom' && <label>OpenAI-compatible base URL
+            <input type="url" required name="base_url" maxLength={2048} placeholder="https://example.com/v1"/>
+          </label>}
+          <label>Credential source
+            <select value={credentials} onChange={event => setSource(event.target.value as Source)}>
+              <option value="keyring" disabled={!data.keyring}>OS keyring{!data.keyring && ' (unavailable)'}</option>
+              {preset.variable && <option value="environment">Environment variable</option>}
+              {['Ollama', 'Custom'].includes(provider) && <option value="none">No credentials</option>}
+            </select>
+          </label>
+          {credentials === 'keyring' && <label>API key
+            <input type="password" name="api_key" required maxLength={4096} autoComplete="new-password"/>
+          </label>}
+        </div>}
+        <label>Model ID
+          <input type="text" value={model} onChange={event => {resetPrices(); setModel(event.target.value)}} required
+            maxLength={256} placeholder="Enter the exact model ID"/>
+        </label>
+        <div className="connectionDetails">
+          <div><strong>{preset.name}</strong> · {preset.name === 'Anthropic' ? 'Messages' : 'Chat Completions'}</div>
+          <code>{profile?.endpoint ?? (provider === 'Custom' ? 'Base URL + /chat/completions' : preset.url)}</code>
+          <span>OS keyring {data.keyring ? 'available' : 'locked or unavailable'}</span>
+          <span>Authentication · {sources[credentials]}{credentials === 'environment' && <> · <code>{preset.variable}</code></>}</span>
+          {credentials === 'environment' && preset.name === 'Custom' &&
+            <span>Set <code>ISCAN_CUSTOM_BASE_URL</code> to this exact base URL to enable the key.</span>}
+          {profile && !profile.available && <span className="warning">Credential unavailable. {credentials === 'environment'
+            ? 'Set the environment variable and restart iscan.' : 'Unlock your keyring and reload.'}</span>}
+        </div>
+        {saved ? <>
+          <p>Testing sends “{data.message}” to this model. No project data is sent. Provider charges may apply.</p>
+          <details className="testPrices">
+            <summary>Estimate test cost (optional)</summary>
+            <p>Enter both USD rates per million tokens. They stay in this form until you change the selection or leave Settings.</p>
+            <div className="settingsRow">
+              <label>Input rate
+                <input type="number" min="0" max="1000000" step="any" value={inputRate}
+                  onChange={event => setInputRate(event.target.value)}/>
+              </label>
+              <label>Output rate
+                <input type="number" min="0" max="1000000" step="any" value={outputRate}
+                  onChange={event => setOutputRate(event.target.value)}/>
+              </label>
+            </div>
+          </details>
+          {invalidRates && <p role="alert">Enter both rates between 0 and 1,000,000 or clear both fields.</p>}
+          <div className="modelActions">
+            <button type="button" className="primary" disabled={!profile.available || invalidRates} onClick={test}>
+              <PlugZap/>{busy === 'test' ? 'Testing…' : 'Test connection'}
+            </button>
+            <button type="button" className="link" onClick={disconnect}><Unplug/>Disconnect</button>
+          </div>
+          <a className="link testHistoryLink" href={link('history')}>View test usage in History</a>
+        </> : <button className="primary" disabled={!model.trim()}><Save/>{profile ? 'Save model' : 'Save profile and model'}</button>}
+        {profile && !active && <div className="removeProfile">
+          {confirm ? <>
+            <span>Delete this shared profile{profile.source === 'keyring' ? ' and its stored key' : ''}?</span>
+            <button type="button" className="dangerButton" onClick={remove}>Confirm</button>
+            <button type="button" className="link" onClick={reset}>Cancel</button>
+          </> : <button type="button" className="link" onClick={() => setConfirm(true)}><Trash2/>Delete profile</button>}
+        </div>}
+      </fieldset>}
+      {notice && <p role="status"><CheckCircle2/>{notice}</p>}
+      {error && <p role="alert">{error}</p>}
+    </form>
+  </section>
+}

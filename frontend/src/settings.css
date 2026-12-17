@@ -1,0 +1,72 @@
+.projectPicker select {
+  font: inherit;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid #404442;
+  border-radius: 6px;
+  padding: 9px 12px;
+  max-width: min(42vw, 170px);
+  min-width: 0;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.settings .library section { align-self: start }
+.newProject { max-width: 490px }
+.cancelCreate { margin: 18px auto 0 }
+@media (max-width: 1190px) {
+  .projectPicker { margin-left: auto }
+}
+.settingsRow { display: grid; grid-template-columns: 1fr 1fr; gap: 16px }
+.settingsRow label { min-width: 0 }
+.modelSettings .modelIntro { margin-top: 0 }
+.modelIntro strong { color: var(--text) }
+.connectionDetails {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--body);
+  background: var(--bg);
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  padding: 16px;
+  margin-bottom: 18px;
+}
+.connectionDetails code { color: var(--muted); font-size: 12px }
+.modelActions, .removeProfile, .settings [role=status] {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.modelActions .primary { flex: 1; width: auto }
+.removeProfile { flex-wrap: wrap; margin-top: 20px; font-size: 13px }
+.settings [role=status] { color: var(--green); gap: 8px }
+.modelSettings form > p:last-child { margin-bottom: 0 }
+@media (max-width: 560px) {
+  .settingsRow { grid-template-columns: 1fr; gap: 0 }
+}
+.testPrices { margin-bottom: 16px }
+.testPrices .settingsRow label { margin-block: 0 }
+.testHistoryLink { margin-top: 14px }
+.connectionHistory { margin-top: 24px }
+.connectionHistory .inside { margin: 0; font-size: 13px }
+.connectionHistory .secondary { margin: 16px }
+.testRow {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr 1.5fr;
+  padding: 18px 24px;
+  gap: 16px;
+  line-height: 1.5;
+  font-size: 13px;
+  border-bottom: 1px solid var(--stroke);
+}
+.testRow:last-child { border-bottom: none }
+.testRow > div { display: grid; align-content: start; min-width: 0; gap: 5px }
+.testRow span, .testRow small { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.testRow strong { font-weight: 560 }
+.testRow svg { width: 14px; height: 14px }
+.testPassed { color: var(--green) }
+.testFailed { color: var(--red) }
+.testError { grid-column: 1 / -1 }
+@media (max-width: 760px) {
+  .testRow { grid-template-columns: 1fr 1fr; padding: 16px }
+}

@@ -102,7 +102,7 @@ class ReportImport(Report):
     path_prefix: str = Field(default="", max_length=4096)
 
 
-def prepare_import(payload: ReportImport) -> Report:
+def prepare_import(payload: ReportImport, project_root: str | None = None) -> Report:
     if not payload.checkout_path or not payload.checkout_path.strip():
         return Report(
             name=payload.name,
@@ -113,6 +113,8 @@ def prepare_import(payload: ReportImport) -> Report:
         )
 
     root = checkout.resolve_root(payload.checkout_path)
+    if project_root and str(root) != project_root:
+        raise HTTPException(400, "Use the connected checkout or change it in Settings.")
     file_cache: dict[Path, list[str] | str] = {}
     remaining = checkout.MAX_SNAPSHOT_UNITS
     enriched: list[Result] = []
@@ -175,12 +177,12 @@ def prepare_import(payload: ReportImport) -> Report:
 
 def initialize(db: sqlite3.Connection):
     # Rebuild the linked tables together so existing IDs and notes survive the upgrade.
-    db.execute("BEGIN IMMEDIATE")
     tables = ["reports", "report_results", "result_triage"]
     existing = dict(db.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'"))
-    upgrade = any(name in existing and "AUTOINCREMENT" not in existing[name].upper()
-                  for name in tables[:2])
+    upgrade = "reports" in existing and "project_id" not in existing["reports"]
     if upgrade:
+        # Retain high-water marks even when the most recent IDs were deleted.
+        sequences = dict(db.execute("SELECT name, seq FROM sqlite_sequence"))
         for name in tables:
             if name in existing:
                 db.execute(f"ALTER TABLE {name} RENAME TO old_{name}")
@@ -189,13 +191,15 @@ def initialize(db: sqlite3.Connection):
         CREATE TABLE IF NOT EXISTS reports (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             created TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-            digest TEXT UNIQUE NOT NULL,
+            project_id INTEGER NOT NULL REFERENCES projects(id),
+            digest TEXT NOT NULL,
             name TEXT NOT NULL,
             checkout TEXT NOT NULL,
             revision TEXT NOT NULL,
             errors INTEGER NOT NULL,
             count INTEGER NOT NULL,
-            results TEXT NOT NULL DEFAULT '[]'
+            results TEXT NOT NULL DEFAULT '[]',
+            UNIQUE(project_id, digest)
         )
     """)
     db.execute("""
@@ -230,8 +234,17 @@ def initialize(db: sqlite3.Connection):
     """)
     if upgrade:
         for name in tables:
-            if name in existing:
+            if name not in existing:
+                continue
+            if name == "reports":
+                db.execute("""
+                    INSERT INTO reports(id, project_id, created, digest, name, checkout, revision, errors, count, results)
+                    SELECT id, 1, created, digest, name, checkout, revision, errors, count, results FROM old_reports
+                """)
+            else:
                 db.execute(f"INSERT INTO {name} SELECT * FROM old_{name}")
+            if name in sequences:
+                db.execute("UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = ?", (sequences[name], name))
         for name in reversed(tables):
             if name in existing:
                 db.execute(f"DROP TABLE old_{name}")
@@ -299,12 +312,15 @@ def _serialize_result(row: sqlite3.Row) -> dict:
     return item
 
 
-def summaries(db):
-    return [dict(row) for row in db.execute(f"SELECT {SUMMARY} FROM reports ORDER BY id DESC")]
+def summaries(db, project_id):
+    return [dict(row) for row in db.execute(
+        f"SELECT {SUMMARY} FROM reports WHERE project_id = ? ORDER BY id DESC", (project_id,),
+    )]
 
 
-def read(db, report_id):
-    row = db.execute(f"SELECT {SUMMARY} FROM reports WHERE id = ?", (report_id,)).fetchone()
+def read(db, project_id, report_id):
+    row = db.execute(f"SELECT {SUMMARY} FROM reports WHERE id = ? AND project_id = ?",
+                     (report_id, project_id)).fetchone()
     if row is None:
         raise HTTPException(404, "Saved report unavailable.")
     rows = db.execute(
@@ -314,18 +330,28 @@ def read(db, report_id):
     return {**row, "results": [_serialize_result(item) for item in rows]}
 
 
-def read_result(db, result_id):
-    row = db.execute(f"{RESULT_SELECT} WHERE rr.id = ?", (result_id,)).fetchone()
+def read_result(db, project_id, result_id):
+    row = db.execute(
+        f"{RESULT_SELECT} JOIN reports r ON r.id = rr.report_id WHERE rr.id = ? AND r.project_id = ?",
+        (result_id, project_id),
+    ).fetchone()
     if row is None:
         raise HTTPException(404, "Saved result unavailable.")
     return {**_serialize_result(row), "report_id": row["report_id"]}
 
 
-def save_triage(db: sqlite3.Connection, result_id: int, triage: TriageInput):
-    db.execute("BEGIN IMMEDIATE")
-    exists = db.execute("SELECT 1 FROM report_results WHERE id = ?", (result_id,)).fetchone()
+def require_result(db, project_id, result_id):
+    exists = db.execute("""
+        SELECT 1 FROM report_results rr JOIN reports r ON r.id = rr.report_id
+        WHERE rr.id = ? AND r.project_id = ?
+    """, (result_id, project_id)).fetchone()
     if exists is None:
         raise HTTPException(404, "Saved result unavailable.")
+
+
+def save_triage(db: sqlite3.Connection, project_id: int, result_id: int, triage: TriageInput):
+    db.execute("BEGIN IMMEDIATE")
+    require_result(db, project_id, result_id)
     if triage.status == "untriaged" and not triage.note:
         db.execute("DELETE FROM result_triage WHERE result_id = ?", (result_id,))
         return {"triage": None}
@@ -344,21 +370,21 @@ def save_triage(db: sqlite3.Connection, result_id: int, triage: TriageInput):
     return {"triage": dict(row)}
 
 
-def remove(db, report_id):
-    deleted = db.execute("DELETE FROM reports WHERE id = ?", (report_id,)).rowcount
+def remove(db, project_id, report_id):
+    deleted = db.execute("DELETE FROM reports WHERE id = ? AND project_id = ?", (report_id, project_id)).rowcount
     if deleted == 0:
         raise HTTPException(404, "Saved report unavailable.")
 
 
-def save(db, report: Report):
+def save(db, project_id, report: Report):
     # A retry of the same snapshot should reopen the original import.
     digest = hashlib.sha256(report.model_dump_json(exclude_defaults=True).encode()).hexdigest()
     cursor = db.execute("""
-        INSERT INTO reports(digest, name, checkout, revision, errors, count, results)
-        VALUES (?, ?, ?, ?, ?, ?, '[]') ON CONFLICT(digest) DO NOTHING
-    """, (digest, report.name, report.checkout, report.revision, report.errors, len(report.results)))
+        INSERT INTO reports(project_id, digest, name, checkout, revision, errors, count, results)
+        VALUES (?, ?, ?, ?, ?, ?, ?, '[]') ON CONFLICT(project_id, digest) DO NOTHING
+    """, (project_id, digest, report.name, report.checkout, report.revision, report.errors, len(report.results)))
     if cursor.rowcount == 1:
         report_id = cursor.lastrowid
         _insert_results(db, report_id, (item.model_dump(exclude_defaults=True) for item in report.results))
         return report_id
-    return db.execute("SELECT id FROM reports WHERE digest = ?", (digest,)).fetchone()["id"]
+    return db.execute("SELECT id FROM reports WHERE project_id = ? AND digest = ?", (project_id, digest)).fetchone()["id"]

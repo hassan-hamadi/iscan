@@ -1,9 +1,11 @@
+import { request } from './api'
+
 const maxLines = 500
 const maxExcerpt = 65536
 const maxSnapshot = 16 * 1024 * 1024
 const contextLines = 10
 
-export interface RuleMetadata {
+interface RuleMetadata {
   iscan_role?: string
   stack?: string
   surface?: string
@@ -261,7 +263,7 @@ export type GroupBy = 'none' | 'file' | 'rule'
 
 export type TriageFilter = 'all' | TriageStatus
 
-export interface ResultFilters {
+interface ResultFilters {
   query: string
   surface: string
   severity: string
@@ -321,26 +323,21 @@ export function groupResults(entries: SavedResult[], by: GroupBy): ResultGroup[]
   return Array.from(groups, ([label, grouped]) => ({label, entries: grouped}))
 }
 
-export async function deleteReport(id: number) {
-  const response = await fetch('/api/reports/' + id, {method: 'DELETE'})
+export function archivePath(projectId: number, path: string) {
+  return path + '?project_id=' + projectId
+}
+
+export async function deleteReport(projectId: number, id: number) {
+  const response = await fetch('/api/' + archivePath(projectId, 'reports/' + id), {method: 'DELETE'})
   if (!response.ok) throw new Error('Could not delete this report. Try again.')
 }
 
-async function readResponse(response: Response, fallback: string) {
-  if (response.ok) return response.json()
-  const error = await response.json().catch(() => null)
-  const detail = object(error) && typeof error.detail === 'string' ? error.detail : ''
-  throw new Error(detail || fallback)
-}
-
-export async function saveTriage(resultId: number, status: TriageStatus, note: string) {
-  const response = await fetch('/api/results/' + resultId + '/triage', {
-    method: 'PUT',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({status, note}),
-  })
-  const {triage} = await readResponse(response, 'Could not save triage decision. Try again.')
-  return (triage ?? null) as ResultTriage | null
+export async function saveTriage(projectId: number, resultId: number, status: TriageStatus, note: string) {
+  const path = archivePath(projectId, 'results/' + resultId + '/triage')
+  const {triage} = await request<{triage: ResultTriage | null}>(
+    path, 'PUT', {status, note}, 'Could not save triage decision. Try again.',
+  )
+  return triage
 }
 
 export async function importReport(
@@ -349,6 +346,7 @@ export async function importReport(
   revision: string,
   prefix: string,
   checkoutPath = '',
+  projectId = 1,
 ) {
   if (file.size > 20 * 1024 * 1024) throw new Error('Choose a JSON report up to 20 MiB.')
   let input: unknown
@@ -379,11 +377,8 @@ export async function importReport(
     body.checkout_path = localPath
     if (trimmedPrefix) body.path_prefix = trimmedPrefix
   }
-  const response = await fetch('/api/reports', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(body),
-  })
-  const {id} = await readResponse(response, 'Could not save this report. Check the file and try again.')
-  return id as number
+  const {id} = await request<{id: number}>(
+    archivePath(projectId, 'reports'), 'POST', body, 'Could not save this report. Check the file and try again.',
+  )
+  return id
 }

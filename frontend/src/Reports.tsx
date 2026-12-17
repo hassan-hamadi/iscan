@@ -5,23 +5,28 @@ import {
 } from 'lucide-react'
 import { highlightLines, markColumnSpan } from './highlight'
 import {
-  checkoutName, deleteReport, distinctValues, filterResults, groupResults, importReport, saveTriage,
+  archivePath, checkoutName, deleteReport, distinctValues, filterResults, groupResults, importReport, saveTriage,
   type GroupBy, type Report, type ResultGroup, type ResultTriage, type SavedResult,
   type SourceFilter, type Summary, type TriageFilter, type TriageStatus,
 } from './reports'
+import { ConnectionHistory } from './ConnectionHistory'
+import { EvidenceHistory, EvidencePanel, useEvidence, type Counts } from './Evidence'
 import { Workflow } from './Workflow'
+import { useProject } from './projects'
 import './reports.css'
 
 // Keep drafts in this tab across result switches, filters, and navigation.
 const drafts = new Map<number, {reportId: number, status: TriageStatus, note: string}>()
 
 function ImportForm() {
+  const {project, link} = useProject()
   const [file, setFile] = useState<File>()
-  const [checkoutPath, setCheckoutPath] = useState('')
+  const [checkoutPath, setCheckoutPath] = useState(project.checkout_path ?? '')
   const [files, setFiles] = useState<File[]>([])
   const folder = useRef<HTMLInputElement>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const folderName = checkoutName(files)
   const hasCheckout = Boolean(checkoutPath.trim()) || files.length > 0
 
   function clearFolder() {
@@ -32,14 +37,15 @@ function ImportForm() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!file || saving) return
-    const fields = new FormData(event.currentTarget)
+    const form = event.currentTarget
+    const fields = new FormData(form)
     setSaving(true)
     setError('')
     try {
       const revision = String(fields.get('revision'))
       const prefix = String(fields.get('prefix') ?? '')
-      const id = await importReport(file, files, revision, prefix, checkoutPath)
-      location.hash = 'review/' + id
+      const id = await importReport(file, files, revision, prefix, checkoutPath, project.id)
+      if (form.isConnected) location.hash = link('review/' + id)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Import failed. Try again.')
       setSaving(false)
@@ -68,10 +74,10 @@ function ImportForm() {
             }}/>
         </label>
         <details className="pickerFallback">
-          <summary>{files.length > 0 ? 'Browser folder: ' + checkoutName(files) : 'Or choose a folder in browser'}</summary>
+          <summary>{files.length > 0 ? 'Browser folder: ' + folderName : 'Or choose a folder in browser'}</summary>
           <label>Browser checkout folder
             <span className="filePicker">
-              <FolderOpen/><span>{checkoutName(files) || 'Select the project folder'}</span><strong>Browse</strong>
+              <FolderOpen/><span>{folderName || 'Select the project folder'}</span><strong>Browse</strong>
               <input type="file" aria-label="Local checkout" multiple ref={folder}
                 {...{webkitdirectory: ''}}
                 onChange={e => {
@@ -95,7 +101,9 @@ function ImportForm() {
             <input type="text" name="prefix" placeholder="/original/path/to/project"/>
           </label>
         </details>}
-        <p>Enter a local folder path to read only the files referenced in the report, or import JSON on its own to use embedded excerpts.</p>
+        <p>{project.checkout_path
+          ? 'Clear the path for a JSON-only import. Change the connected folder in Settings.'
+          : 'Enter a local folder path to read only the files referenced in the report, or import JSON on its own to use embedded excerpts.'}</p>
         {error && <p role="alert">{error}</p>}
         <button className="primary" disabled={!file || saving}>
           <Upload/>{saving ? 'Importing…' : 'Import report'}
@@ -105,7 +113,9 @@ function ImportForm() {
   </section>
 }
 
-function useArchive<T>(path: string) {
+function useArchive<T>(resource: string) {
+  const {project} = useProject()
+  const path = '/api/' + archivePath(project.id, resource)
   const [data, setData] = useState<T>()
   const [error, setError] = useState('')
   useEffect(() => {
@@ -132,7 +142,8 @@ function resultCount(count: number) {
 }
 
 function SavedList({onDeleted}: {onDeleted?: (id: number) => void}) {
-  const {data, error, setData} = useArchive<Summary[]>('/api/reports')
+  const {project, link} = useProject()
+  const {data, error, setData} = useArchive<Summary[]>('reports')
   const [confirmId, setConfirmId] = useState<number | null>(null)
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [deleteError, setDeleteError] = useState('')
@@ -141,7 +152,7 @@ function SavedList({onDeleted}: {onDeleted?: (id: number) => void}) {
     setDeletingId(id)
     setDeleteError('')
     try {
-      await deleteReport(id)
+      await deleteReport(project.id, id)
       for (const [key, draft] of drafts) {
         if (draft.reportId === id) drafts.delete(key)
       }
@@ -168,7 +179,7 @@ function SavedList({onDeleted}: {onDeleted?: (id: number) => void}) {
       <p>Import a report to review its results here.</p>
     </div>}
     {data?.map(item => <div key={item.id} className="savedRow">
-      <a className="reportRow" href={'#review/' + item.id}>
+      <a className="reportRow" href={link('review/' + item.id)}>
         <FileJson/>
         <span><strong>{item.name}</strong>
           <small>{item.checkout || 'JSON only'}{item.revision && ' · ' + item.revision}</small>
@@ -197,8 +208,10 @@ function SavedList({onDeleted}: {onDeleted?: (id: number) => void}) {
 
 export function ReportHistory({onDeleted}: {onDeleted?: (id: number) => void}) {
   return <main className="reports">
-    <div className="heading"><h1>Import history</h1></div>
+    <div className="heading"><h1>History</h1></div>
     <SavedList onDeleted={onDeleted}/>
+    <EvidenceHistory/>
+    <ConnectionHistory/>
   </main>
 }
 
@@ -228,8 +241,11 @@ function ReportMeta({data, triagedCount = 0}: {data: Summary, triagedCount?: num
   </div>
 }
 
-export function ReportPage({id, detail = false, resultId, legacyLink}: {id: string, detail?: boolean, resultId?: number, legacyLink?: boolean}) {
-  const {data, error, setData} = useArchive<Report>('/api/reports/' + id)
+export function ReportPage({id, detail = false, resultId, legacyLink, focusEvidence}: {
+  id: string, detail?: boolean, resultId?: number, legacyLink?: boolean, focusEvidence?: boolean
+}) {
+  const {link} = useProject()
+  const {data, error, setData} = useArchive<Report>('reports/' + id)
   const [query, setQuery] = useState('')
   const [surface, setSurface] = useState('')
   const [severity, setSeverity] = useState('')
@@ -275,7 +291,7 @@ export function ReportPage({id, detail = false, resultId, legacyLink}: {id: stri
 
   if (!data) {
     return <main className="reports">
-      {error && <a className="link" href="#reports"><ArrowLeft/>All reports</a>}
+      {error && <a className="link" href={link('reports')}><ArrowLeft/>All reports</a>}
       <p role={error ? 'alert' : 'status'}>{error || 'Opening report…'}</p>
     </main>
   }
@@ -286,10 +302,10 @@ export function ReportPage({id, detail = false, resultId, legacyLink}: {id: stri
   const visible = requested && filtered.includes(requested) ? requested : filtered[0]
   const selected = resultId !== undefined && !requested ? undefined : visible
   return <main className="reports">
-    {detail && <a className="link" href="#reports"><ArrowLeft/>All reports</a>}
+    {detail && <a className="link" href={link('reports')}><ArrowLeft/>All reports</a>}
     <div className="heading">
       <h1>{data.name}</h1>
-      {!detail && <a href={'#reports/' + id} className="secondary">View report <ArrowRight/></a>}
+      {!detail && <a href={link('reports/' + id)} className="secondary">View report <ArrowRight/></a>}
     </div>
     <ReportMeta data={data} triagedCount={triagedCount}/>
     {data.count > 0 && <div className="filterBar" role="search" aria-label="Filter findings">
@@ -339,18 +355,21 @@ export function ReportPage({id, detail = false, resultId, legacyLink}: {id: stri
     {ambiguous && <section className="inside">
       <h2>This older link could refer to two results. Choose one to review.</h2>
       {[byId, byPosition].map(item =>
-        <a className="reportRow" key={item.id} href={'#reports/' + id + '/result/' + item.id}>
+        <a className="reportRow" key={item.id} href={link('reports/' + id + '/result/' + item.id)}>
           {item.rule} · {item.path}:{item.start} · ID {item.id}
         </a>)}
     </section>}
     {!ambiguous && data.count > 0 && (detail
       ? <ResultView reportId={data.id} total={results.length} result={selected} groups={groups}
+          focusEvidence={!!focusEvidence && selected?.id === resultId}
           matchCount={filtered.length} filtered={hasFilters} onTriageUpdated={handleTriageUpdated}/>
       : <Workflows reportId={data.id} groups={groups} onClear={clearFilters}/>)}
   </main>
 }
 
 function Workflows({reportId, groups, onClear}: {reportId: number, groups: ResultGroup[], onClear: () => void}) {
+  const {link} = useProject()
+  const {data, error, offline} = useEvidence<Record<number, Counts>>('reports/' + reportId)
   if (!groups.some(group => group.entries.length)) {
     return <section className="emptyReports">
       <Search/>
@@ -360,6 +379,8 @@ function Workflows({reportId, groups, onClear}: {reportId: number, groups: Resul
     </section>
   }
   return <>
+    {error && <p role="alert">{error}</p>}
+    {offline && <p>Evidence updates disconnected. Refreshing every five seconds.</p>}
     {groups.map(group => <div key={group.label || 'all'} className="workflowGroup">
       {group.label && <div className="groupHeading">
         <strong>{group.label}</strong>
@@ -378,14 +399,15 @@ function Workflows({reportId, groups, onClear}: {reportId: number, groups: Resul
               </small>
             </div>
           </div>
-          <Workflow hasSource={item.source !== null} source={'#reports/' + reportId + '/result/' + item.id}/>
+          <Workflow counts={data?.[item.id]} hasSource={item.source !== null} source={link('reports/' + reportId + '/result/' + item.id)}/>
         </section>)}
     </div>)}
   </>
 }
 
 export function LatestReview() {
-  const {data, error} = useArchive<Summary[]>('/api/reports')
+  const {link} = useProject()
+  const {data, error} = useArchive<Summary[]>('reports')
   if (!data) return <main><p role={error ? 'alert' : 'status'}>{error || 'Loading…'}</p></main>
   if (data.length) return <ReportPage key={String(data[0].id)} id={String(data[0].id)}/>
   return <main className="reports">
@@ -394,7 +416,7 @@ export function LatestReview() {
       <Files/>
       <h3>Start your first review</h3>
       <p>Import an existing Semgrep JSON file to see a workflow for each result.</p>
-      <a className="primary" href="#reports">Go to manual reports <ArrowRight/></a>
+      <a className="primary" href={link('reports')}>Go to manual reports <ArrowRight/></a>
     </section>
   </main>
 }
@@ -406,6 +428,7 @@ function TriagePanel({
   result: SavedResult
   onSaved: (updated: ResultTriage | null) => void
 }) {
+  const {project} = useProject()
   const savedStatus: TriageStatus = result.triage?.status ?? 'untriaged'
   const savedNote = result.triage?.note ?? ''
   const [draft, setDraft] = useState(() => drafts.get(result.id))
@@ -429,7 +452,7 @@ function TriagePanel({
     setSaving(true)
     setError('')
     try {
-      const updated = await saveTriage(result.id, status, note)
+      const updated = await saveTriage(project.id, result.id, status, note)
       if (drafts.get(result.id) === draft) drafts.delete(result.id)
       setDraft(undefined)
       onSaved(updated)
@@ -470,7 +493,7 @@ function TriagePanel({
 }
 
 function ResultView({
-  reportId, total, result, groups, matchCount, filtered, onTriageUpdated,
+  reportId, total, result, groups, matchCount, filtered, onTriageUpdated, focusEvidence,
 }: {
   reportId: number
   total: number
@@ -478,8 +501,10 @@ function ResultView({
   groups: ResultGroup[]
   matchCount: number
   filtered: boolean
+  focusEvidence: boolean
   onTriageUpdated: (id: number, updated: ResultTriage | null) => void
 }) {
+  const {link} = useProject()
   const list = useRef<HTMLDivElement>(null)
   const [copy, setCopy] = useState<{id: number, success: boolean} | null>(null)
   const activeId = result?.id
@@ -545,7 +570,7 @@ function ResultView({
               <small>{group.entries.length}</small>
             </div>}
             {group.entries.map(item =>
-              <a key={item.id} className="reportRow" href={'#reports/' + reportId + '/result/' + item.id}
+              <a key={item.id} className="reportRow" href={link('reports/' + reportId + '/result/' + item.id)}
                 aria-current={item.id === activeId ? 'true' : undefined}>
                 <span><strong>{item.rule}</strong>
                   <small>{item.path}:{item.start}</small>
@@ -609,6 +634,7 @@ function ResultView({
             {meta.check_hints.map((hint, i) => <li key={i}>{hint}</li>)}
           </ul>
         </div>}
+        <EvidencePanel key={'evidence/' + result.id} resultId={result.id} focus={focusEvidence}/>
         <TriagePanel key={result.id} reportId={reportId} result={result}
           onSaved={updated => onTriageUpdated(result.id, updated)}/>
       </div>

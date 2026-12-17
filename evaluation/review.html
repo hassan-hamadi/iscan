@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Documentation evaluation | iscan</title>
+<style>
+:root {color-scheme:dark; font:15px/1.55 system-ui,sans-serif; color:#f2f2ee; background:#111212}
+body {max-width:960px; margin:40px auto; padding:0 20px 40px}
+h1,h2,p {margin:0 0 10px; overflow-wrap:anywhere}
+h1 {letter-spacing:-.04em; font-size:clamp(26px,4vw,38px)}
+h2 {font-size:18px; line-height:1.35}
+small,dt,#meta {color:#adb3b0; font-size:13px}
+header,article {border:1px solid #373a38; border-radius:10px; padding:22px; margin:18px 0; background:#191a1a}
+article:target {border-color:#adb3b0}
+.row,footer {display:flex; gap:14px; flex-wrap:wrap; align-items:center; justify-content:space-between}
+dl {display:flex; flex-wrap:wrap; gap:16px 32px; margin:0 0 20px}
+dd {font-size:22px; margin:0; font-variant-numeric:tabular-nums}
+.cols {display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr)); margin-top:14px}
+section {padding:14px; border-radius:6px; background:#101212}
+button,select {background:#222524; padding:8px 12px; color:inherit; border:1px solid #535754; border-radius:6px; font:inherit}
+button {cursor:pointer; background:#f2f2ee; color:#111212; font-weight:600}
+.pass {color:#76d4a2}
+.fail {color:#ffb582}
+footer {margin-top:14px}
+</style>
+<main>
+<small>iscan / Synthetic documentation</small>
+<h1>Summary evaluation</h1>
+<p id="meta"></p>
+<header>
+<dl id="metrics"></dl>
+<h2>Human review</h2>
+<p>Check the summary against the original sources. Mark it accurate only if it preserves the facts, uncertainty and scope, cites relevant support and asks a useful question when needed.</p>
+<p id="count" aria-live="polite"></p>
+<div class="row">
+<label>Show <select id="filter"><option value="all">All cases</option><option value="failed">Failed checks</option><option value="open">Awaiting review</option></select></label>
+<button id="download">Download grades</button>
+</div>
+<small>Download your grades before leaving. Reloading clears this tab.</small>
+</header>
+<div id="cases"></div>
+</main>
+<script type="application/json" id="data">__EVALUATION_DATA__</script>
+<script>
+const byId = id => document.getElementById(id)
+const {header, metrics, cases} = JSON.parse(byId('data').textContent)
+const labels = {
+  state:'Wrong state', source_selection:'Wrong source set', invalid_question:'Follow-up rule',
+  invalid_schema:'Invalid structure', invalid_citations:'Invalid citations'
+}
+const seconds = ms => (ms / 1000).toFixed(2) + ' s'
+function add(parent, tag, text, style='') {
+  const node = document.createElement(tag)
+  node.className = style
+  node.textContent = text
+  parent.append(node)
+  return node
+}
+byId('meta').textContent = [header.model,header.split,header.prompt_version,header.prompt_sha256.slice(0,12),header.started].join(' · ')
+for (const [label, value] of [
+  ['Passed checks',metrics.passed+'/'+metrics.cases],
+  ['Valid responses',metrics.final_valid+'/'+metrics.cases],
+  ['Exact sources',metrics.exact_sources+'/'+metrics.cases],
+  ['Retries',metrics.retries],
+  ['Mean time',seconds(metrics.mean_ms)],
+  ['Tokens in / out',metrics.input_tokens+' / '+metrics.output_tokens]
+]) {
+  const item = add(byId('metrics'),'div','')
+  add(item,'dt',label)
+  add(item,'dd',value)
+}
+const grades = {}
+const items = cases.map(({example, result}) => {
+  const {id, question, sources, expected, category} = example
+  const {attempts, errors} = result
+  const {answer} = attempts.at(-1)
+  const card = add(byId('cases'),'article','')
+  card.id = 'case-'+id
+  const row = add(card,'div','','row')
+  add(row,'small',id+' · '+category+' · '+(attempts.length===1 ? '1 attempt' : '2 attempts'))
+  add(row,'small',errors.length ? 'Failed · '+errors.map(e=>labels[e]).join(', ') : 'Checks passed',errors.length ? 'fail' : 'pass')
+  add(card,'h2',question)
+  for(const [source,text] of Object.entries(sources)) add(card,'p',source+' · '+text)
+  const cols = add(card,'div','','cols')
+  for (const [label, value] of [['Reference',expected],['Model',answer]]) {
+    const section = add(cols,'section','')
+    add(section,'small',label)
+    if (!value) {
+      add(section,'p','No validated summary.')
+      continue
+    }
+    add(section,'p',value.summary ?? value.reference)
+    if (value.question) add(section,'p',value.question)
+    add(section,'small',value.state+' · '+value.citations.join(', '))
+  }
+  const footer = add(card,'footer','')
+  add(footer,'small',attempts.map(a => (labels[a.error] || 'Valid')+' · '+seconds(a.elapsed_ms)).join(' / '))
+  if (answer) {
+    grades[id] = 'pending'
+    const select = add(add(footer,'label','Human grade '),'select','')
+    for(const [value,title] of [['pending','Pending'],['accurate','Accurate'],['revise','Needs correction']])
+      select.add(new Option(title,value))
+    select.onchange = () => { grades[id] = select.value; update() }
+  }
+  return {card, id, failed:errors.length>0}
+})
+function update() {
+  const values = Object.values(grades)
+  const reviewed = values.filter(x=>x!=='pending').length
+  const accurate = values.filter(x=>x==='accurate').length
+  byId('count').textContent = reviewed+' of '+values.length+' valid summaries reviewed · '+accurate+' accurate · '+(cases.length-values.length)+' without a valid response'
+  const filter = byId('filter').value
+  for(const {card,id,failed} of items)
+    card.hidden = filter==='failed' ? !failed : filter==='open' && grades[id]!=='pending'
+}
+byId('filter').onchange = update
+byId('download').onclick = () => {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({header,grades},null,2)],{type:'application/json'}))
+  a.download = 'grades-'+header.split+'.json'
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+update()
+</script>
+</html>
