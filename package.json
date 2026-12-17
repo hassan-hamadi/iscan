@@ -1,0 +1,22 @@
+{
+  "name": "iscan",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit -p frontend && vite build frontend",
+    "dev": "vite frontend",
+    "start": "uv run uvicorn backend.app:app --host 127.0.0.1 --port 8000"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.5",
+    "lucide-react": "^0.562.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.0"
+  }
+}

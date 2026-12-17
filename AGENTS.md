@@ -2,9 +2,16 @@
 
 ## Start here
 
-- Read [PLAN.md](PLAN.md) for current scope, priorities, build order, and acceptance criteria. Read [HANDOFF.md](HANDOFF.md) for work completed, rationale, and current blockers.
-- Update PLAN.md when an agreed decision changes the plan. Update HANDOFF.md after meaningful work or decisions. Record what changed, why it changed, what was verified, and what is still open.
+- Read [README.md](README.md) for the current workflow and commands. In the maintainer’s workspace, also read `PLAN.md` for scope and acceptance criteria and `HANDOFF.md` for decisions, progress, and blockers. These two planning files are local and ignored by Git.
+- Update the README when user-facing behavior or setup changes. When the local planning files are present, record agreed changes in `PLAN.md` and meaningful progress in `HANDOFF.md`. Include what changed, why, verification results, and open issues.
 - Get explicit permission before any Git operation in this workspace, including read-only commands such as `git status`, `git diff`, and `git log`. This also applies to Git operations through an app or another tool.
+
+## Safeguards and mandatory final disclosures
+
+- Never edit, delete, move, rename, disable, redact, or otherwise alter project content because a safeguard applies. Leave the affected content intact, skip the restricted work, and explain the limitation.
+- End every final response with both bold, bracketed headings below, in this order. Write “None” under a heading when nothing applies. Include these disclosures even if you already mentioned them during the task.
+- **[SKIPPED OR INCOMPLETE]** List every task, step, or check skipped, blocked, deferred, partially completed, or left unverified at any point, for any reason. Explain why and what remains outstanding. If you later completed it or used an alternative, say how and what you verified.
+- **[CHANGES MADE BECAUSE OF SAFEGUARDS]** If a safeguard led to any change despite the rule above, identify every affected file or item, exactly what you did, why, and the current state. Disclose even temporary or reverted changes.
 
 ## Write simple code
 
@@ -15,6 +22,6 @@
 
 ## Build and verify in order
 
-- Follow the build order in PLAN.md. Get an end-to-end path working before adding more modes, frameworks, configuration, or abstractions.
+- Follow the build order in `PLAN.md` when available. Get an end-to-end path working before adding more modes, frameworks, configuration, or abstractions.
 - Verify changes through the normal entry point. Run relevant existing checks and add a focused regression test when existing coverage would miss a meaningful failure. Record material verification results or gaps in the handoff.
 - Use repositories and evidence the user is authorized to review. Keep assessments traceable to their sources, preserve uncertainty when policy or evidence is missing, and keep credentials out of logs and project files.

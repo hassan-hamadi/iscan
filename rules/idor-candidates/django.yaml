@@ -1,0 +1,101 @@
+rules:
+  - id: iscan.django.object-lookup.get-object-or-404
+    message: Single-object lookup via get_object_or_404; verify object-level authorization for the caller.
+    severity: INFO
+    languages: [python]
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/test_*.py"
+        - "**/*_test.py"
+        - "**/migrations/**"
+    metadata:
+      iscan_role: idor-candidate
+      stack: django
+      surface: object-lookup
+      check_hints:
+        - Verify whether the model or queryset passed to get_object_or_404 is scoped to request.user or the caller's tenant.
+        - Check view decorators, mixins, or permission helpers executed before this lookup.
+    pattern-either:
+      - pattern: get_object_or_404($MODEL, ...)
+      - pattern: aget_object_or_404($MODEL, ...)
+      - pattern: $MOD.get_object_or_404($MODEL, ...)
+      - pattern: $MOD.aget_object_or_404($MODEL, ...)
+
+  - id: iscan.django.object-lookup.orm-single-fetch
+    message: Direct Django ORM lookup or mutation; verify object-level authorization for the caller.
+    severity: INFO
+    languages: [python]
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/test_*.py"
+        - "**/*_test.py"
+        - "**/migrations/**"
+    metadata:
+      iscan_role: idor-candidate
+      stack: django
+      surface: object-lookup
+      check_hints:
+        - Check whether query filters bind the object to request.user, organization, or membership.
+        - Check whether updates or deletes bypass model-level authorization checks.
+    pattern-either:
+      - pattern: $MODEL.objects.get(...)
+      - pattern: $MODEL.objects.aget(...)
+      - pattern: $MODEL.objects.$CHAIN(...).get(...)
+      - pattern: $MODEL.objects.$CHAIN(...).aget(...)
+      - pattern: $MODEL.objects.filter(...).first()
+      - pattern: $MODEL.objects.filter(...).afirst()
+      - pattern: $MODEL.objects.filter(...).update(...)
+      - pattern: $MODEL.objects.filter(...).delete()
+
+  - id: iscan.django.route.parameterized-path
+    message: Parameterized Django URL route; trace the target view for object-level authorization.
+    severity: INFO
+    languages: [python]
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/test_*.py"
+        - "**/*_test.py"
+        - "**/migrations/**"
+    metadata:
+      iscan_role: idor-candidate
+      stack: django
+      surface: route
+      check_hints:
+        - Trace the referenced view and any URL-level or middleware authorization wrappers.
+        - Confirm that path parameters (ID, slug, UUID) are checked against the caller's permissions.
+    patterns:
+      - pattern-either:
+          - pattern: path($ROUTE, ...)
+          - pattern: re_path($ROUTE, ...)
+      - metavariable-regex:
+          metavariable: $ROUTE
+          regex: ^([rRuUbBfF]{0,2})?['"].*(<[^>]+>|\(\?P<[^>]+>).*['"]$
+
+  - id: iscan.django.drf.object-view
+    message: DRF object-capable view or viewset; verify get_queryset scoping and permission_classes.
+    severity: INFO
+    languages: [python]
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/test_*.py"
+        - "**/*_test.py"
+        - "**/migrations/**"
+    metadata:
+      iscan_role: idor-candidate
+      stack: django
+      surface: drf-view
+      check_hints:
+        - Check permission_classes and whether has_object_permission is implemented and enforced.
+        - Check whether queryset or get_queryset filters objects to the authenticated caller or tenant.
+    patterns:
+      - pattern: |
+          class $VIEW(..., $BASE, ...):
+              ...
+      - metavariable-regex:
+          metavariable: $BASE
+          regex: ^([\w.]+\.)?(ModelViewSet|ReadOnlyModelViewSet|RetrieveAPIView|UpdateAPIView|DestroyAPIView|RetrieveUpdateAPIView|RetrieveDestroyAPIView|RetrieveUpdateDestroyAPIView|RetrieveModelMixin|UpdateModelMixin|DestroyModelMixin)$
+      - focus-metavariable: $VIEW

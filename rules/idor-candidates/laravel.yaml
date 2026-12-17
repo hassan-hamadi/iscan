@@ -1,0 +1,148 @@
+rules:
+  - id: iscan.laravel.controller.route-model-binding
+    message: Controller action accepts a typed model parameter; verify policy, gate, or route middleware authorization.
+    severity: INFO
+    languages: [php]
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/*Test.php"
+        - "**/database/migrations/**"
+        - "**/database/seeders/**"
+        - "**/database/factories/**"
+        - "**/vendor/**"
+    metadata:
+      iscan_role: idor-candidate
+      stack: laravel
+      surface: controller-binding
+      check_hints:
+        - Check for $this->authorize(...), Gate::authorize(...), FormRequest::authorize(), or route can middleware.
+        - Verify how the bound model resolves and whether scoped bindings or global tenant scopes apply.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              class $CTRL extends $BASE {
+                  ...
+                  public function $METHOD(..., $TYPE $PARAM, ...) {
+                      ...
+                  }
+                  ...
+              }
+          - pattern: |
+              class $CTRL {
+                  ...
+                  public function $METHOD(..., $TYPE $PARAM, ...) {
+                      ...
+                  }
+                  ...
+              }
+      - metavariable-regex:
+          metavariable: $CTRL
+          regex: .*Controller$
+      - metavariable-regex:
+          metavariable: $TYPE
+          regex: ^[A-Z][A-Za-z0-9_]*$
+      - metavariable-regex:
+          metavariable: $TYPE
+          regex: ^(?!.*(Request|Response|Service|Repository|Action|Manager|Client|Factory|Validator|Helper|Handler|Provider|Resolver|Builder|Guard|Mailer|Collection|Carbon|Logger)$).*$
+      - focus-metavariable: $METHOD
+
+  - id: iscan.laravel.object-lookup.eloquent-find
+    message: Direct Eloquent lookup or mutation; verify object-level authorization for the caller.
+    severity: INFO
+    languages: [php]
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/*Test.php"
+        - "**/database/migrations/**"
+        - "**/database/seeders/**"
+        - "**/database/factories/**"
+        - "**/vendor/**"
+    metadata:
+      iscan_role: idor-candidate
+      stack: laravel
+      surface: object-lookup
+      check_hints:
+        - Check whether the query scopes records to auth()->id(), $request->user(), or the caller's tenant.
+        - Check whether policy or gate authorization runs before returning or mutating the record.
+    patterns:
+      - pattern-either:
+          - pattern: $MODEL::find(...)
+          - pattern: $MODEL::findOrFail(...)
+          - pattern: $MODEL::findMany(...)
+          - pattern: $MODEL::findOrNew(...)
+          - pattern: $MODEL::findOr(...)
+          - pattern: $MODEL::firstWhere(...)
+          - pattern: $MODEL::destroy(...)
+          - pattern: $MODEL::where(...)->first()
+          - pattern: $MODEL::where(...)->firstOrFail()
+          - pattern: $MODEL::where(...)->find(...)
+          - pattern: $MODEL::where(...)->findOrFail(...)
+          - pattern: $MODEL::where(...)->update(...)
+          - pattern: $MODEL::where(...)->delete()
+      - metavariable-regex:
+          metavariable: $MODEL
+          regex: ^\\?[A-Z][A-Za-z0-9_\\]*$
+
+  - id: iscan.laravel.route.parameterized-or-resource
+    message: Parameterized or resource Laravel route; trace route middleware and controller authorization.
+    severity: INFO
+    languages: [php]
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/*Test.php"
+        - "**/database/migrations/**"
+        - "**/database/seeders/**"
+        - "**/database/factories/**"
+        - "**/vendor/**"
+    metadata:
+      iscan_role: idor-candidate
+      stack: laravel
+      surface: route
+      check_hints:
+        - Check route group middleware (auth, can, scopeBindings) applied to this route.
+        - Trace the target controller actions that read or modify the referenced object.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: Route::get($URI, ...)
+              - pattern: Route::post($URI, ...)
+              - pattern: Route::put($URI, ...)
+              - pattern: Route::patch($URI, ...)
+              - pattern: Route::delete($URI, ...)
+              - pattern: Route::any($URI, ...)
+              - pattern: Route::match($METHODS, $URI, ...)
+          - metavariable-regex:
+              metavariable: $URI
+              regex: ^['"].*\{[^}]+\}.*['"]$
+      - pattern: Route::resource(...)
+      - pattern: Route::apiResource(...)
+      - pattern: Route::resources(...)
+      - pattern: Route::apiResources(...)
+
+  - id: iscan.laravel.object-lookup.query-builder
+    message: Direct DB::table query builder lookup or mutation; verify object-level authorization and tenant scoping.
+    severity: INFO
+    languages: [php]
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/*Test.php"
+        - "**/database/migrations/**"
+        - "**/database/seeders/**"
+        - "**/database/factories/**"
+        - "**/vendor/**"
+    metadata:
+      iscan_role: idor-candidate
+      stack: laravel
+      surface: object-lookup
+      check_hints:
+        - DB::table bypasses Eloquent global scopes and model events; verify tenant and owner filters explicitly.
+        - Check controller or middleware authorization before returning or mutating rows.
+    pattern-either:
+      - pattern: DB::table(...)->find(...)
+      - pattern: DB::table(...)->where(...)->first()
+      - pattern: DB::table(...)->where(...)->update(...)
+      - pattern: DB::table(...)->where(...)->delete()

@@ -1,0 +1,96 @@
+.workflow { overflow: visible }
+.workflow .pending { isolation: isolate; cursor: help; justify-content: center; color: var(--body); min-height: 68px }
+.workflow .pending:hover, .workflow .pending:focus-visible { z-index: 1 }
+.blurredStep {
+  position: absolute;
+  z-index: -1;
+  inset: 12px 14px;
+  filter: blur(4px);
+  opacity: .44;
+  pointer-events: none;
+}
+.blurredStep i, .previewQuestions i {
+  display: block;
+  height: 7px;
+  background: #6e7470;
+  width: 80%;
+  border-radius: 4px;
+}
+.blurredStep i + i { margin: 27px 0 0 0; width: 54% }
+.step [role=tooltip] {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  width: min(260px, 76vw);
+  background: #282a29;
+  border: 1px solid #484b49;
+  padding: 12px 14px;
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 450;
+  box-shadow: 0 8px 24px #0005;
+}
+.preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 440px;
+  background: #131514;
+}
+.previewMessage {
+  position: relative;
+  text-align: center;
+  width: min(90%, 365px);
+  padding: 28px;
+  background: var(--card);
+  border: 1px solid #3b3e3b;
+  box-shadow: 0 16px 42px #0006;
+  border-radius: 10px;
+}
+.previewMessage > svg { color: var(--muted); width: 22px; height: 22px; margin-bottom: 14px }
+.previewMessage p { font-size: 13px; color: var(--muted) }
+.previewMessage a { display: inline-flex; align-items: center; gap: 8px; color: inherit; text-decoration: none }
+.previewGraph, .previewQuestions {
+  position: absolute;
+  inset: 8%;
+  pointer-events: none;
+  filter: blur(5px);
+  opacity: .55;
+}
+.previewGraph {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 60px 12%;
+  align-items: center;
+  background: radial-gradient(#555 1px, transparent 1px) 0 0/18px 18px;
+}
+.previewGraph i {
+  position: relative;
+  height: 76px;
+  border: 2px solid #646b66;
+  background: #252827;
+  border-radius: 7px;
+}
+.previewGraph i:nth-child(3n+2) { transform: translateY(-36px) }
+.previewGraph i:not(:nth-child(3n))::after {
+  content: '';
+  position: absolute;
+  width: 55%;
+  left: 100%;
+  top: 50%;
+  border-top: 3px solid #8d958f;
+  transform-origin: left;
+  transform: rotate(-13deg);
+}
+.previewGraph i:nth-child(3n+2)::after { transform: rotate(13deg) }
+.previewQuestions { display: grid; gap: 24px }
+.previewQuestions i { height: 10px; box-shadow: 0 20px 0 #333734 }
+.previewQuestions i:nth-child(odd) { width: 60% }
+@media (max-width: 960px) {
+  .workflow .pending { justify-content: flex-start; padding-left: 18px; min-height: 60px }
+  .step [role=tooltip] { bottom: calc(100% + 5px) }
+}
+nav .tabLock { width: 12px; height: 12px; color: var(--muted) }
+.previewMessage h2 { font-size: 17px }
