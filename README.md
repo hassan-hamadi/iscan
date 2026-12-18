@@ -2,7 +2,7 @@
 
 iscan is a self-hosted, open-source web app for reviewing Semgrep JSON reports. Import a report, filter and group results, inspect highlighted source, and save a decision and notes for each result. SQLite keeps the reports and review history on your machine.
 
-Semgrep runs separately. Triage is manual. You can configure and test model connections without sending any project content.
+Semgrep runs separately. Triage is manual. You can [check a quote against pasted text](#attach-and-check-manual-evidence) without a model. The app sends a fixed message only when you [test a model connection](#test-a-model-connection). The [documentation benchmark](evaluation/README.md) runs separately on fictional examples.
 
 ## Run it
 
@@ -59,7 +59,7 @@ Choose **Matches policy**, **Conflicts with policy**, or **Open question**, add 
 
 When a filter hides the selected result, the detail pane shows the first visible match. When the list is empty, clear or change the filters to resume editing. The viewer keeps unsaved notes and status changes in memory for each result while you navigate in the same tab. Choose **Save triage** before reloading or closing the tab.
 
-Result links use `#reports/<report_id>/result/<result_id>` in the original project and `#projects/<project_id>/reports/<report_id>/result/<result_id>` in additional projects. Earlier links used the same format for a list position and a result ID. When both point to different results, choose the intended result and bookmark its new link.
+Result links use `#reports/<report_id>/result/<result_id>` in the original project and `#projects/<project_id>/reports/<report_id>/result/<result_id>` in additional projects. Append `/evidence` to either result link to open its Evidence panel. Earlier links used the same format for a list position and a result ID. When both point to different results, choose the intended result and bookmark its new link.
 
 **Policy question** and **Assessment** are locked previews. Hover, focus, or tap one for an explanation. **Knowledge graph** and **Questions** also preview planned features. Automated repository analysis and AI triage remain unimplemented.
 
@@ -101,7 +101,24 @@ Reports can be up to 20 MiB. Local source files must be UTF-8 and at most 8 MiB.
 
 ## Development
 
-Run the API tests with `uv run --locked pytest -q -W error`. Provider tests use simulated responses and require no external credentials.
+From the project root, run the application and evaluation tests and check the frontend. The Python tests use temporary databases and simulated provider responses. No API keys or running server are needed.
+
+```sh
+uv run --locked pytest -q -W error
+npm run build
+./node_modules/.bin/tsc --noEmit --noUnusedLocals --noUnusedParameters -p frontend
+```
+
+### Isolated browser testing
+
+To try imports, edits or deletions without changing your saved reports, build the frontend and run the following in a separate terminal on Linux or macOS.
+
+```sh
+test_dir=$(mktemp -d) &&
+ISCAN_DB="$test_dir/iscan.sqlite3" uv run --locked uvicorn backend.app:app --host 127.0.0.1 --port 0
+```
+
+Open the exact address printed by Uvicorn after startup. Port 0 lets the operating system choose a free port. Use the built UI at that address, since the Vite development proxy targets port 8000. Confirm that the new Local project has no reports before using synthetic test data. Stop the temporary server with Ctrl+C. The temporary database does not isolate your OS keyring or provider environment variables. Manual testing needs neither.
 
 ### Documentation summary evaluation
 
@@ -109,10 +126,12 @@ The [evaluation guide](evaluation/README.md) explains how to reproduce and impro
 
 ```sh
 uv run --locked python -m evaluation preview 11 --version v1
-uv run --locked python -m evaluation report evaluation/baseline/v1-dev.jsonl --html /tmp/iscan-review.html
+review_dir=$(mktemp -d) &&
+uv run --locked python -m evaluation report evaluation/baseline/v1-dev.jsonl --html "$review_dir/review.html" &&
+printf 'Open %s/review.html in a browser\n' "$review_dir"
 ```
 
-Open `/tmp/iscan-review.html` in a browser. Each example shows the source records, reference answer, validation results and any valid model response. Download your grades before reloading. The [scope notes](evaluation/README.md#scope-remaining) distinguish the experiment from the planned review features.
+Open the printed file in a browser. Each example shows the source records, reference answer, validation results and any valid model response. Download your grades before reloading. The [scope notes](evaluation/README.md#scope-remaining) distinguish the experiment from the planned review features.
 
 ### Application development
 
