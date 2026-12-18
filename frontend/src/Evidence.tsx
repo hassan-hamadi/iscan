@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { AlertCircle, CheckCircle2, ChevronRight, Clock3, FileText, Plus, Quote } from 'lucide-react'
 import { useProject } from './projects'
 import { request } from './api'
+import { useLiveResource } from './live'
 import './evidence.css'
 
 export type Counts = {total: number, pending: number, attention: number}
@@ -19,49 +20,7 @@ type Item = {id: number, title: string, text: string, digest: string, created: s
 
 export function useEvidence<T>(resource: string) {
   const {project} = useProject()
-  const path = 'projects/' + project.id + '/' + resource + '/evidence'
-  const [data, setData] = useState<T>()
-  const [error, setError] = useState('')
-  const [offline, setOffline] = useState(false)
-  useEffect(() => {
-    let sequence = 0
-    let timer: number | undefined
-    async function load() {
-      const current = ++sequence
-      try {
-        const items = await request<T>(path)
-        if (current === sequence) {
-          setData(items)
-          setError('')
-        }
-      } catch (err) {
-        if (current === sequence) {
-          setData(undefined)
-          setError((err as Error).message)
-        }
-      }
-    }
-    const events = new EventSource('/api/projects/' + project.id + '/evidence-events')
-    events.onmessage = () => {
-      window.clearInterval(timer)
-      timer = undefined
-      setOffline(false)
-      load()
-    }
-    events.onerror = () => {
-      setOffline(true)
-      if (timer === undefined) {
-        load()
-        timer = window.setInterval(load, 5000)
-      }
-    }
-    return () => {
-      sequence++
-      events.close()
-      window.clearInterval(timer)
-    }
-  }, [path, project.id])
-  return {path, data, error, offline}
+  return useLiveResource<T>('projects/' + project.id + '/' + resource + '/evidence', project.id, 'evidence-events')
 }
 
 const labels = {queued: 'Queued', running: 'Checking', matched: 'Quote found', unmatched: 'No exact match', failed: 'Check failed'}

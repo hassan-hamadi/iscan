@@ -10,7 +10,9 @@ import {
   type SourceFilter, type Summary, type TriageFilter, type TriageStatus,
 } from './reports'
 import { ConnectionHistory } from './ConnectionHistory'
+import { PrivacyAudit } from './PrivacyAudit'
 import { EvidenceHistory, EvidencePanel, useEvidence, type Counts } from './Evidence'
+import { AssessmentPanel, useReviews, type ReviewSummary } from './Assessment'
 import { Workflow } from './Workflow'
 import { useProject } from './projects'
 import './reports.css'
@@ -212,6 +214,7 @@ export function ReportHistory({onDeleted}: {onDeleted?: (id: number) => void}) {
     <SavedList onDeleted={onDeleted}/>
     <EvidenceHistory/>
     <ConnectionHistory/>
+    <PrivacyAudit/>
   </main>
 }
 
@@ -241,8 +244,8 @@ function ReportMeta({data, triagedCount = 0}: {data: Summary, triagedCount?: num
   </div>
 }
 
-export function ReportPage({id, detail = false, resultId, legacyLink, focusEvidence}: {
-  id: string, detail?: boolean, resultId?: number, legacyLink?: boolean, focusEvidence?: boolean
+export function ReportPage({id, detail = false, resultId, legacyLink, focusSection}: {
+  id: string, detail?: boolean, resultId?: number, legacyLink?: boolean, focusSection?: 'evidence' | 'assessment'
 }) {
   const {link} = useProject()
   const {data, error, setData} = useArchive<Report>('reports/' + id)
@@ -361,7 +364,7 @@ export function ReportPage({id, detail = false, resultId, legacyLink, focusEvide
     </section>}
     {!ambiguous && data.count > 0 && (detail
       ? <ResultView reportId={data.id} total={results.length} result={selected} groups={groups}
-          focusEvidence={!!focusEvidence && selected?.id === resultId}
+          focusSection={selected?.id === resultId ? focusSection : undefined}
           matchCount={filtered.length} filtered={hasFilters} onTriageUpdated={handleTriageUpdated}/>
       : <Workflows reportId={data.id} groups={groups} onClear={clearFilters}/>)}
   </main>
@@ -370,6 +373,7 @@ export function ReportPage({id, detail = false, resultId, legacyLink, focusEvide
 function Workflows({reportId, groups, onClear}: {reportId: number, groups: ResultGroup[], onClear: () => void}) {
   const {link} = useProject()
   const {data, error, offline} = useEvidence<Record<number, Counts>>('reports/' + reportId)
+  const {data: reviewsData, error: reviewsError, offline: reviewsOffline} = useReviews<Record<number, ReviewSummary>>('reports/' + reportId)
   if (!groups.some(group => group.entries.length)) {
     return <section className="emptyReports">
       <Search/>
@@ -379,8 +383,8 @@ function Workflows({reportId, groups, onClear}: {reportId: number, groups: Resul
     </section>
   }
   return <>
-    {error && <p role="alert">{error}</p>}
-    {offline && <p>Evidence updates disconnected. Refreshing every five seconds.</p>}
+    {(error || reviewsError) && <p role="alert">{error || reviewsError}</p>}
+    {(offline || reviewsOffline) && <p>Live updates disconnected. Refreshing every five seconds.</p>}
     {groups.map(group => <div key={group.label || 'all'} className="workflowGroup">
       {group.label && <div className="groupHeading">
         <strong>{group.label}</strong>
@@ -399,7 +403,7 @@ function Workflows({reportId, groups, onClear}: {reportId: number, groups: Resul
               </small>
             </div>
           </div>
-          <Workflow counts={data?.[item.id]} hasSource={item.source !== null} source={link('reports/' + reportId + '/result/' + item.id)}/>
+          <Workflow counts={data?.[item.id]} review={reviewsData?.[item.id]} hasSource={item.source !== null} source={link('reports/' + reportId + '/result/' + item.id)}/>
         </section>)}
     </div>)}
   </>
@@ -493,7 +497,7 @@ function TriagePanel({
 }
 
 function ResultView({
-  reportId, total, result, groups, matchCount, filtered, onTriageUpdated, focusEvidence,
+  reportId, total, result, groups, matchCount, filtered, onTriageUpdated, focusSection,
 }: {
   reportId: number
   total: number
@@ -501,7 +505,7 @@ function ResultView({
   groups: ResultGroup[]
   matchCount: number
   filtered: boolean
-  focusEvidence: boolean
+  focusSection?: 'evidence' | 'assessment'
   onTriageUpdated: (id: number, updated: ResultTriage | null) => void
 }) {
   const {link} = useProject()
@@ -634,7 +638,8 @@ function ResultView({
             {meta.check_hints.map((hint, i) => <li key={i}>{hint}</li>)}
           </ul>
         </div>}
-        <EvidencePanel key={'evidence/' + result.id} resultId={result.id} focus={focusEvidence}/>
+        <EvidencePanel key={'evidence/' + result.id} resultId={result.id} focus={focusSection === 'evidence'}/>
+        <AssessmentPanel key={'assessment/' + result.id} resultId={result.id} stack={result.metadata?.stack} focus={focusSection === 'assessment'}/>
         <TriagePanel key={result.id} reportId={reportId} result={result}
           onSaved={updated => onTriageUpdated(result.id, updated)}/>
       </div>

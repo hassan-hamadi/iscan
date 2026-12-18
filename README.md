@@ -1,8 +1,8 @@
 # iscan
 
-iscan is a self-hosted, open-source web app for reviewing Semgrep JSON reports. Import a report, filter and group results, inspect highlighted source, and save a decision and notes for each result. SQLite keeps the reports and review history on your machine.
+iscan is a self-hosted, open-source web app for reviewing Semgrep JSON reports. Import a report, filter and group results, inspect highlighted source, attach manual evidence, run opt-in single-item AI authorization assessments against a guarded local checkout, and save human triage decisions and notes. SQLite keeps the reports, evidence, assessments, and review history on your machine.
 
-Semgrep runs separately. Triage is manual. You can [check a quote against pasted text](#attach-and-check-manual-evidence) without a model. The app sends a fixed message only when you [test a model connection](#test-a-model-connection). The [documentation benchmark](evaluation/README.md) runs separately on fictional examples.
+Semgrep runs separately. Manual triage always stays under your control. The app contacts a configured model only when you explicitly [test a model connection](#test-a-model-connection) or confirm an outbound preview to [run a single-item AI assessment](#run-a-single-item-ai-assessment) or recheck affected items in **Questions**. You can [check a quote against pasted text](#attach-and-check-manual-evidence) without a model. The [documentation benchmark](evaluation/README.md) runs separately on fictional examples.
 
 ## Run it
 
@@ -18,7 +18,7 @@ Open [the local dashboard](http://127.0.0.1:8000). The first start uses uv to se
 
 ## Projects
 
-Start with **Local** or choose **+ New project** in the top bar. Each project has its own Review, Manual reports, History, triage decisions and model selection. Importing the same snapshot twice in one project reopens it. Importing it in another project creates an independent copy. Existing archives open under Local after the upgrade.
+Start with **Local** or choose **+ New project** in the top bar. Each project has its own Review, Manual reports, Knowledge graph, Questions, History, triage decisions, budget overrides, and model selection. Importing the same snapshot twice in one project reopens it. Importing it in another project creates an independent copy. Existing archives open under Local after the upgrade.
 
 In **Settings**, give the project a name and optionally connect a local checkout. Each folder can belong to one project. Manual reports prefill that path. Clear the field for a JSON-only import, or change the connected folder in Settings. Changing the folder leaves saved snapshots intact. Projects organize data for one local user. Keep the server on loopback.
 
@@ -59,9 +59,36 @@ Choose **Matches policy**, **Conflicts with policy**, or **Open question**, add 
 
 When a filter hides the selected result, the detail pane shows the first visible match. When the list is empty, clear or change the filters to resume editing. The viewer keeps unsaved notes and status changes in memory for each result while you navigate in the same tab. Choose **Save triage** before reloading or closing the tab.
 
-Result links use `#reports/<report_id>/result/<result_id>` in the original project and `#projects/<project_id>/reports/<report_id>/result/<result_id>` in additional projects. Append `/evidence` to either result link to open its Evidence panel. Earlier links used the same format for a list position and a result ID. When both point to different results, choose the intended result and bookmark its new link.
+Result links use `#reports/<report_id>/result/<result_id>` in the original project and `#projects/<project_id>/reports/<report_id>/result/<result_id>` in additional projects. Append `/evidence` to open the Evidence panel or `/assessment` to open the AI Assessment panel. Earlier links used the same format for a list position and a result ID. When both point to different results, choose the intended result and bookmark its new link.
 
-**Policy question** and **Assessment** are locked previews. Hover, focus, or tap one for an explanation. **Knowledge graph** and **Questions** also preview planned features. Automated repository analysis and AI triage remain unimplemented.
+All six top-bar tabs (**Review**, **Manual reports**, **Knowledge graph**, **Questions**, **History**, **Settings**) and all four workflow steps (**Semgrep result**, **Evidence**, **Policy question**, **Assessment**) are interactive. Single-item **Assessment** requires both a connected local checkout and a configured model connection in **Settings**.
+
+### Run a single-item AI assessment
+
+1. In **Settings**, connect a **Local checkout path** for the project and select a working **Model connection**.
+2. Review or adjust per-item context limits under **Global review budgets** (installation-wide defaults: `12` read calls, `16` model steps, `32,000` input tokens, `200` lines per read) or set a **Project budget override** for the active repository.
+3. In **Review**, choose **Assessment** on a result, or open the result and scroll to **AI Assessment**. Applicable confirmed **Access policy** entries from the project's **Knowledge graph** load automatically. Select **Preview & run AI review** to inspect the exact destination (provider, endpoint, model), allowed repository read scope, data categories, estimated first-turn cost, and initial JSON payload before choosing **Confirm and send**.
+4. A local concurrent worker pool (default concurrency `2`) runs bounded, read-only authorization traces (`list_files`, `search_code`, `read_lines`) over the connected checkout using the same path jail and sensitive-file denylist as report import. Every read line range is recorded in a server-side read ledger with its SHA-256 digest, and every outbound turn is logged in the project's **Outbound privacy audit**.
+5. Before saving an assessment, a deterministic Python gatekeeper validates the 4-layer checklist (`route_middleware`, `controller_view`, `policy_permission`, `model_scope`):
+   - Every cited `path:start-end` range must appear in that attempt's read ledger (one corrective retry is allowed on malformed JSON or invalid citations).
+   - If any layer is `unread` or the attempt hits its read, step, or token budget, Python blocks `Matches policy` and `Conflicts with policy` and downgrades the verdict to **Open question** with the exact unread target recorded.
+   - If no confirmed **Access policy** exists in the project's knowledge store for that scope, Python keeps the verdict as **Open question** and opens or links a deduplicated question in **Questions**.
+6. Click any citation chip in the **Checked vs. Unchecked layers** checklist to inspect the immutable source excerpt saved in SQLite, or click any **Linked knowledge versions** chip to inspect the exact policy, observation, assumption, or question version used. Use **Preview retry** or **Extend allowance & preview** (`+8` read calls, `+10` steps, `+32,000` input tokens) when tracing stops at a budget limit. Running an AI assessment never changes **Manual triage**.
+
+Open tabs receive project-scoped assessment and knowledge updates over server-sent events (`/api/projects/<id>/review-events`) with a five-second polling fallback. On server restart, queued assessments resume, paused assessments stay preserved, orphaned spend reservations are released, and interrupted running assessments are marked failed so you can retry.
+
+### Privacy and spending controls
+
+- **Outbound previews:** Starting or retrying an AI review displays the provider, endpoint URL, local vs. hosted indicator, allowed repository read scope, blocked exclusions, data categories, estimated first-turn cost, and inspectable initial JSON before any request is sent.
+- **Outbound privacy audit:** Open **History** to inspect every recorded outbound model turn for the active project (provider, model, endpoint, data categories, transmitted file paths, and token counts). Credentials never appear in previews, logs, or SQLite.
+- **Clear local interactions:** Use **Clear local model interactions** in **Settings** or **History** to delete local copies of AI attempts, outbound audit entries, and connection tests for the active project. Clearing deletes local copies held by iscan only and cannot remove data already received by an external provider. Saved reports, manual triage, manual evidence, knowledge entries, and active spending totals remain intact.
+- **Spending limits and pricing:** Open **Settings** to configure USD spending limits (defaults: `$2` per run, `$5` per day, `$25` per month, `80%` warning threshold, `2` concurrent model requests, automatic increases permanently off) and custom USD per 1M input/output token rates per model. Before each model turn, iscan atomically reserves estimated spend in SQLite across concurrent requests and reconciles with provider-reported usage afterward. When a limit would be exceeded, the run pauses with its progress preserved so you can raise the limit manually and **Resume review**, resume later, or **Finish with unresolved items**. Local models without saved rates mark cost unavailable and show generation speed in tokens per second.
+
+### Knowledge graph and Questions
+
+- Open **Knowledge graph** (`#graph` or `#projects/<id>/graph`) to search with SQLite FTS5, filter by entry type (`Access policy`, `Code observation`, `Assumption`, `Question`, `Evidence reference`), inspect version history and typed links, add confirmed policies, or promote a model-inferred **Assumption** to a human-confirmed **Access policy**.
+- Open **Questions** (`#questions` or `#projects/<id>/questions`) to review open and answered policy questions. Multiple findings in the same scope share one question. Answering a question saves a confirmed **Access policy** (with optional supporting source text), flags dependent earlier assessments as **Needs recheck**, and lets you preview the outbound destination, scope, and cost before rechecking all affected items.
+- Editing any knowledge entry creates a new version (`v2`, `v3`, ...) and flags dependent earlier assessments as **Needs recheck**. Deleting an entry removes it from active context and FTS5, scrubs copies of its text from historical run details (leaving a **Source removed** marker), and flags dependent assessments for recheck. Switching models preserves a project's knowledge entries and links.
 
 ### Attach and check manual evidence
 
@@ -133,17 +160,30 @@ printf 'Open %s/review.html in a browser\n' "$review_dir"
 
 Open the printed file in a browser. Each example shows the source records, reference answer, validation results and any valid model response. Download your grades before reloading. The [scope notes](evaluation/README.md#scope-remaining) distinguish the experiment from the planned review features.
 
+### IDOR reviewer prompt evaluation
+
+A separate labeled evaluation suite tests the versioned IDOR reviewer prompts ([backend/review_prompts/v1](backend/review_prompts/v1)) against six synthetic Django and Laravel authorization cases ([evaluation/idor_cases.json](evaluation/idor_cases.json)) through the real guarded checkout reader and gatekeeper.
+
+```sh
+uv run --locked python -m evaluation.idor_review run --provider Ollama --model <model-id> --version v1 --out /tmp/idor-v1.jsonl
+uv run --locked python -m evaluation.idor_review report /tmp/idor-v1.jsonl
+```
+
 ### Application development
 
 Validate and test the Semgrep candidate rule packs with `semgrep --test rules/idor-candidates` (or `uvx semgrep` if `semgrep` is not on your `PATH`). For frontend development, start the API with `npm start` and run `npm run dev` in a second terminal.
 
-- [App.tsx](frontend/src/App.tsx) handles navigation. [api.ts](frontend/src/api.ts) handles shared JSON requests. [Workflow.tsx](frontend/src/Workflow.tsx) renders each result’s workflow and the temporary previews.
-- [Settings.tsx](frontend/src/Settings.tsx) manages projects and connection profiles. [projects.py](backend/projects.py) stores project settings. [connections.py](backend/connections.py) handles credentials and connection tests.
+- [App.tsx](frontend/src/App.tsx) handles navigation. [api.ts](frontend/src/api.ts) handles shared JSON requests and price formatting. [live.ts](frontend/src/live.ts) provides shared SSE and polling live-update hooks. [Workflow.tsx](frontend/src/Workflow.tsx) renders each result's four-step workflow (Semgrep result, Evidence, Policy question, Assessment).
+- [Knowledge.tsx](frontend/src/Knowledge.tsx) and [Questions.tsx](frontend/src/Questions.tsx) render the searchable Knowledge graph table/detail view and shared Questions tab. [knowledge.py](backend/knowledge.py) manages project- and revision-scoped knowledge entries, versions, typed links, SQLite FTS5 search, context caching, question deduplication, and deletion scrubbing.
+- [Settings.tsx](frontend/src/Settings.tsx) and [SpendingSettings.tsx](frontend/src/SpendingSettings.tsx) manage projects, connection profiles, global/project context budgets, spending limits, custom model pricing, and local interaction clearing. [projects.py](backend/projects.py), [budgets.py](backend/budgets.py), [spending.py](backend/spending.py), [privacy.py](backend/privacy.py), and [connections.py](backend/connections.py) handle storage, limits, in-flight reservations, outbound audit logs, and credentials.
+- [PrivacyAudit.tsx](frontend/src/PrivacyAudit.tsx) displays per-project outbound privacy audit logs and local interaction clearing inside **History**.
+- [Assessment.tsx](frontend/src/Assessment.tsx) renders run-level outbound previews, AI review controls, paused-limit resume/unresolved actions, applicable project policies, the 4-layer Checked vs. Unchecked checklist, clickable saved citations, linked knowledge versions, Needs recheck banners, read ledger, generation speed, and attempt history. [llm.py](backend/llm.py) implements OpenAI-compatible and Anthropic tool-calling requests. [review_prompts.py](backend/review_prompts.py) loads fingerprinted reviewer prompts. [review_gatekeeper.py](backend/review_gatekeeper.py) enforces the read ledger, 4-layer schema, and gatekeeper invariants. [reviews.py](backend/reviews.py) and [review_worker.py](backend/review_worker.py) persist and execute concurrent durable reviews with pause/resume checkpoints.
 - [Evidence.tsx](frontend/src/Evidence.tsx) renders manual sources, check history and live updates. [evidence.py](backend/evidence.py) stores snapshots and compares quotations. [quote_worker.py](backend/quote_worker.py) runs local quote checks and notifies connected tabs.
 - [ConnectionHistory.tsx](frontend/src/ConnectionHistory.tsx) and [usage.py](backend/usage.py) display and store connection-test usage. These records are independent of reports and the standalone benchmark.
 - [Reports.tsx](frontend/src/Reports.tsx) contains the library, triage, and result views. [reports.ts](frontend/src/reports.ts) reads the JSON, filters/groups results, and calls the report API. [highlight.ts](frontend/src/highlight.ts) provides safe syntax highlighting and inline column-span marking.
-- [app.py](backend/app.py) serves the API and built UI. [reports.py](backend/reports.py) validates and stores normalized snapshots. [checkout.py](backend/checkout.py) reads local checkout files within a strict root jail and sensitive-path denylist. API tests live in [backend/tests](backend/tests).
+- [app.py](backend/app.py) serves the API and built UI. [reports.py](backend/reports.py) validates and stores normalized snapshots. [checkout.py](backend/checkout.py) provides guarded read-only checkout file access (`list_files`, `search_code`, `read_lines`, revision inspection, and coverage summaries) within a strict root jail and sensitive-path denylist. API tests live in [backend/tests](backend/tests).
 - [rules/idor-candidates](rules/idor-candidates) holds versioned Semgrep candidate rule packs and their Semgrep test fixtures (`django.yaml`, `django.py`, `laravel.yaml`, `laravel.php`).
+- [evaluation/idor_review.py](evaluation/idor_review.py) runs and scores the 6-case Django/Laravel IDOR prompt evaluation.
 
 ## License
 

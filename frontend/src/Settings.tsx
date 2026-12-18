@@ -1,5 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { CheckCircle2, FolderGit2, KeyRound, Plus, Save, Unplug, PlugZap, Trash2 } from 'lucide-react'
+import {
+  CheckCircle2, FolderGit2, KeyRound, Plus, RotateCcw, Save, SlidersHorizontal,
+  Unplug, PlugZap, Trash2,
+} from 'lucide-react'
+import { PricingAndPrivacySettings, SpendingSettings } from './SpendingSettings'
 import { projectLink, useProject, type Project } from './projects'
 import { request } from './api'
 import './settings.css'
@@ -55,6 +59,9 @@ export function ProjectForm({create = false, onSaved}: Props & {create?: boolean
 
 export function Settings({onSaved}: Props) {
   const {link} = useProject()
+  const [globalVersion, setGlobalVersion] = useState(0)
+  const [spendingVersion, setSpendingVersion] = useState(0)
+  const [activeProvider, setActiveProvider] = useState<string>()
   return <main className="reports settings">
     <div className="heading">
       <h1>Settings</h1>
@@ -62,9 +69,252 @@ export function Settings({onSaved}: Props) {
     </div>
     <div className="library">
       <ProjectForm onSaved={onSaved}/>
-      <ModelSettings onSaved={onSaved}/>
+      <ModelSettings onSaved={onSaved} onActiveProvider={setActiveProvider}/>
+    </div>
+    <div className="library budgetGrid">
+      <GlobalBudgetSettings onChanged={() => setGlobalVersion(v => v + 1)}/>
+      <ProjectBudgetSettings globalVersion={globalVersion}/>
+    </div>
+    <div className="library budgetGrid">
+      <SpendingSettings version={spendingVersion} onChanged={() => setSpendingVersion(v => v + 1)}/>
+      <PricingAndPrivacySettings
+        version={spendingVersion}
+        activeProvider={activeProvider}
+        onChanged={() => setSpendingVersion(v => v + 1)}
+      />
     </div>
   </main>
+}
+
+type BudgetValues = {
+  max_read_calls: number
+  max_steps: number
+  max_input_tokens: number
+  max_lines_per_read: number
+}
+type BudgetOverrideValues = {
+  max_read_calls: number | null
+  max_steps: number | null
+  max_input_tokens: number | null
+  max_lines_per_read: number | null
+}
+type GlobalBudgetPayload = {factory: BudgetValues, defaults: BudgetValues}
+type ProjectBudgetPayload = {
+  factory: BudgetValues
+  defaults: BudgetValues
+  override: BudgetOverrideValues
+  effective: BudgetValues
+}
+
+const BUDGET_FIELDS: {key: keyof BudgetValues, label: string, min: number, max: number}[] = [
+  {key: 'max_read_calls', label: 'Max read calls', min: 1, max: 200},
+  {key: 'max_steps', label: 'Max model steps', min: 2, max: 250},
+  {key: 'max_input_tokens', label: 'Max input tokens', min: 2000, max: 500000},
+  {key: 'max_lines_per_read', label: 'Max lines per read', min: 20, max: 500},
+]
+
+function GlobalBudgetSettings({onChanged}: {onChanged: () => void}) {
+  const [data, setData] = useState<GlobalBudgetPayload>()
+  const [values, setValues] = useState<Record<keyof BudgetValues, string>>({
+    max_read_calls: '', max_steps: '', max_input_tokens: '', max_lines_per_read: '',
+  })
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    request<GlobalBudgetPayload>('settings/budgets')
+      .then(payload => {
+        setData(payload)
+        setValues({
+          max_read_calls: String(payload.defaults.max_read_calls),
+          max_steps: String(payload.defaults.max_steps),
+          max_input_tokens: String(payload.defaults.max_input_tokens),
+          max_lines_per_read: String(payload.defaults.max_lines_per_read),
+        })
+      })
+      .catch(() => setError('Could not load global review budgets.'))
+  }, [])
+
+  async function saveValues(next: BudgetValues, message: string) {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const saved = await request<GlobalBudgetPayload>('settings/budgets', 'PUT', next)
+      setData(saved)
+      setValues({
+        max_read_calls: String(saved.defaults.max_read_calls),
+        max_steps: String(saved.defaults.max_steps),
+        max_input_tokens: String(saved.defaults.max_input_tokens),
+        max_lines_per_read: String(saved.defaults.max_lines_per_read),
+      })
+      setNotice(message)
+      onChanged()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const parsed: Record<string, number> = {}
+    for (const field of BUDGET_FIELDS) {
+      const n = Number(values[field.key])
+      if (!Number.isInteger(n) || n < field.min || n > field.max) {
+        setError(`${field.label} must be an integer between ${field.min} and ${field.max}.`)
+        return
+      }
+      parsed[field.key] = n
+    }
+    saveValues(parsed as BudgetValues, 'Global review budgets saved.')
+  }
+
+  return <section className="budgetSettings">
+    <div className="panelTitle"><h2>Global review budgets</h2><SlidersHorizontal/></div>
+    <form className="inside importForm" onSubmit={submit} onChange={() => {setNotice(''); setError('')}}>
+      {!data && !error && <p role="status">Loading budget defaults…</p>}
+      {data && <fieldset disabled={busy}>
+        <p className="modelIntro">Default per-item limits for AI review across all projects without a project override.</p>
+        <div className="settingsRow">
+          {BUDGET_FIELDS.map(field => <label key={field.key}>
+            {field.label}
+            <input type="number" required min={field.min} max={field.max} step={1}
+              value={values[field.key]}
+              onChange={e => setValues(prev => ({...prev, [field.key]: e.target.value}))}/>
+          </label>)}
+        </div>
+        <div className="modelActions">
+          <button className="primary"><Save/>Save global defaults</button>
+          <button type="button" className="link" onClick={() => saveValues(data.factory, 'Reset to factory defaults.')}>
+            <RotateCcw/>Factory defaults
+          </button>
+        </div>
+      </fieldset>}
+      {notice && <p role="status"><CheckCircle2/>{notice}</p>}
+      {error && <p role="alert">{error}</p>}
+    </form>
+  </section>
+}
+
+function ProjectBudgetSettings({globalVersion}: {globalVersion: number}) {
+  const {project} = useProject()
+  const [data, setData] = useState<ProjectBudgetPayload>()
+  const [values, setValues] = useState<Record<keyof BudgetValues, string>>({
+    max_read_calls: '', max_steps: '', max_input_tokens: '', max_lines_per_read: '',
+  })
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+
+  function applyPayload(payload: ProjectBudgetPayload) {
+    setData(payload)
+    setValues({
+      max_read_calls: payload.override.max_read_calls === null ? '' : String(payload.override.max_read_calls),
+      max_steps: payload.override.max_steps === null ? '' : String(payload.override.max_steps),
+      max_input_tokens: payload.override.max_input_tokens === null ? '' : String(payload.override.max_input_tokens),
+      max_lines_per_read: payload.override.max_lines_per_read === null ? '' : String(payload.override.max_lines_per_read),
+    })
+  }
+
+  useEffect(() => {
+    request<ProjectBudgetPayload>('projects/' + project.id + '/budget')
+      .then(applyPayload)
+      .catch(() => setError('Could not load project budget overrides.'))
+  }, [project.id, globalVersion])
+
+  const hasOverride = Boolean(
+    data && BUDGET_FIELDS.some(field => data.override[field.key] !== null)
+  )
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const payload: Record<string, number | null> = {}
+    for (const field of BUDGET_FIELDS) {
+      const raw = values[field.key].trim()
+      if (!raw) {
+        payload[field.key] = null
+        continue
+      }
+      const n = Number(raw)
+      if (!Number.isInteger(n) || n < field.min || n > field.max) {
+        setError(`${field.label} must be an integer between ${field.min} and ${field.max}, or blank to inherit global default.`)
+        return
+      }
+      payload[field.key] = n
+    }
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const saved = await request<ProjectBudgetPayload>('projects/' + project.id + '/budget', 'PUT', payload)
+      applyPayload(saved)
+      setNotice('Project budget settings saved for ' + project.name + '.')
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function clearOverride() {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const cleared = await request<ProjectBudgetPayload>('projects/' + project.id + '/budget', 'DELETE')
+      applyPayload(cleared)
+      setNotice(project.name + ' now inherits all global review budgets.')
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <section className="budgetSettings">
+    <div className="panelTitle">
+      <h2>Project budget override</h2>
+      <small>{hasOverride ? 'Overridden' : 'Inheriting global'}</small>
+    </div>
+    <form className="inside importForm" onSubmit={submit} onChange={() => {setNotice(''); setError('')}}>
+      {!data && !error && <p role="status">Loading project budget…</p>}
+      {data && <fieldset disabled={busy}>
+        <p className="modelIntro">
+          Override any limit for <strong>{project.name}</strong>. Leave a field blank to inherit the global default.
+        </p>
+        <div className="settingsRow">
+          {BUDGET_FIELDS.map(field => {
+            const inherited = data.defaults[field.key]
+            const isOverridden = values[field.key].trim() !== ''
+            return <label key={field.key}>
+              <span>{field.label} <small className="budgetHint">{isOverridden ? 'override' : `global: ${inherited}`}</small></span>
+              <input type="number" min={field.min} max={field.max} step={1}
+                placeholder={`Inherit (${inherited})`}
+                value={values[field.key]}
+                onChange={e => setValues(prev => ({...prev, [field.key]: e.target.value}))}/>
+            </label>
+          })}
+        </div>
+        <div className="connectionDetails">
+          <div><strong>Effective budget for {project.name}</strong></div>
+          <span>
+            {data.effective.max_read_calls} reads · {data.effective.max_steps} steps · {data.effective.max_input_tokens.toLocaleString()} input tokens · {data.effective.max_lines_per_read} lines/read
+          </span>
+        </div>
+        <div className="modelActions">
+          <button className="primary"><Save/>Save project override</button>
+          <button type="button" className="link" disabled={!hasOverride} onClick={clearOverride}>
+            <RotateCcw/>Inherit global
+          </button>
+        </div>
+      </fieldset>}
+      {notice && <p role="status"><CheckCircle2/>{notice}</p>}
+      {error && <p role="alert">{error}</p>}
+    </form>
+  </section>
 }
 
 const sources = {keyring: 'OS keyring', environment: 'Environment variable', none: 'No credentials'}
@@ -75,7 +325,7 @@ type Profile = {
 }
 type Connections = {keyring: boolean, presets: Preset[], profiles: Profile[], message: string}
 
-function ModelSettings({onSaved}: Props) {
+function ModelSettings({onSaved, onActiveProvider}: Props & {onActiveProvider: (provider: string | undefined) => void}) {
   const {project, link} = useProject()
   const [data, setData] = useState<Connections>()
   const [error, setError] = useState('')
@@ -91,6 +341,7 @@ function ModelSettings({onSaved}: Props) {
   const invalidRates = Boolean(inputRate) !== Boolean(outputRate)
     || [inputRate, outputRate].some(rate => Number(rate) < 0 || Number(rate) > 1_000_000)
   const profile = data?.profiles.find(p => p.id === profileId)
+  const savedProfile = data?.profiles.find(p => p.id === project.profile_id)
   const preset = data?.presets.find(p => p.name === (profile?.provider ?? provider))
   const active = profile && project.profile_id === profileId
   const saved = active && project.model === model.trim()
@@ -101,6 +352,10 @@ function ModelSettings({onSaved}: Props) {
   useEffect(() => {
     request<Connections>('profiles').then(setData).catch(() => setError('Could not load connection settings.'))
   }, [])
+
+  useEffect(() => {
+    onActiveProvider(savedProfile?.provider)
+  }, [savedProfile?.provider, onActiveProvider])
 
   function resetPrices() {
     setInputRate('')
@@ -270,3 +525,4 @@ function ModelSettings({onSaved}: Props) {
     </form>
   </section>
 }
+

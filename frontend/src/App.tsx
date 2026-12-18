@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Files, FolderGit2, History, LayoutDashboard, LockKeyhole, MessageCircleQuestion,
+  Files, FolderGit2, History, LayoutDashboard, MessageCircleQuestion,
   Network, ScanLine, Settings2,
 } from 'lucide-react'
 import { Library, ReportHistory, ReportPage, LatestReview } from './Reports'
-import { Preview } from './Workflow'
+import { KnowledgePage } from './Knowledge'
+import { QuestionsPage } from './Questions'
 import { ProjectContext, projectLink, useProject, type Project } from './projects'
 import { request } from './api'
 import { Settings, ProjectForm } from './Settings'
@@ -56,9 +57,12 @@ function Workspace({projects, route, onSaved}: {projects: Project[], route: stri
   const page = route.split('/')[0]
   const [section, title] = tabs.find(([name]) => name === (page === 'new' ? 'settings' : page)) ?? tabs[0]
   const match = section === 'reports'
-    ? /^reports\/(\d+)(?:\/(result\/)?(\d+)(\/evidence)?)?$/.exec(route)
+    ? /^reports\/(\d+)(?:\/(result\/)?(\d+)(\/(?:evidence|assessment))?)?$/.exec(route)
     : /^review\/(\d+)$/.exec(route)
   const reportId = match?.[1]
+  const focusSection = match?.[4] === '/evidence' ? 'evidence' : match?.[4] === '/assessment' ? 'assessment' : undefined
+  const graphMatch = section === 'graph' ? /^graph\/(\d+)$/.exec(route) : null
+  const questionMatch = section === 'questions' ? /^questions\/(\d+)$/.exec(route) : null
 
   useEffect(() => {
     document.title = project.name + ' | ' + title + ' | iscan'
@@ -88,14 +92,13 @@ function Workspace({projects, route, onSaved}: {projects: Project[], route: stri
           <button key={id} aria-current={section === id ? 'page' : undefined}
             onClick={() => {location.hash = link(id === 'review' ? lastReview.current : id)}}>
             <Icon aria-hidden="true"/>{name}
-            {(id === 'graph' || id === 'questions') && <LockKeyhole className="tabLock" aria-hidden="true"/>}
           </button>
         )}
       </nav>
     </div></header>
     {reportId && <ReportPage key={reportId} id={reportId}
       detail={section === 'reports'}
-      focusEvidence={!!match?.[4]}
+      focusSection={focusSection}
       legacyLink={!!match?.[3] && !match[2]}
       resultId={match?.[3] ? Number(match[3]) : undefined}/>}
     {!reportId && section === 'review' && <LatestReview/>}
@@ -105,7 +108,7 @@ function Workspace({projects, route, onSaved}: {projects: Project[], route: stri
       ? <main className="reports newProject"><div className="heading"><h1>New project</h1></div>
           <ProjectForm create onSaved={onSaved}/></main>
       : <Settings onSaved={onSaved}/>)}
-    {(section === 'graph' || section === 'questions') &&
-      <Preview title={title} graph={section === 'graph'}/>}
+    {section === 'graph' && <KnowledgePage entryId={graphMatch ? Number(graphMatch[1]) : undefined}/>}
+    {section === 'questions' && <QuestionsPage questionId={questionMatch ? Number(questionMatch[1]) : undefined}/>}
   </>
 }

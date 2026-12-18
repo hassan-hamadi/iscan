@@ -188,10 +188,13 @@ def credential(row):
     raise HTTPException(409, "OS key unavailable. Check the profile and unlock the keyring.")
 
 
-def check(row, model):
+_UNSET = object()
+
+
+def check(row, model, *, api_key=_UNSET):
     provider = row["provider"]
     url = endpoint(provider, row["base_url"])
-    key = credential(row)
+    key = credential(row) if api_key is _UNSET else api_key
     headers = {"Accept-Encoding": "identity"}
     body = {"model": model, "messages": [{"role": "user", "content": TEST_MESSAGE}]}
     if provider == "Anthropic":

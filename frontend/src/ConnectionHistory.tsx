@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AlertCircle, CheckCircle2, Clock3, PlugZap } from 'lucide-react'
 import { useProject } from './projects'
-import { request } from './api'
+import { formatPrice, request } from './api'
 
 type Test = {
   id: number
@@ -17,12 +17,6 @@ type Test = {
   estimated_usd: number | null
 }
 type Page = {tests: Test[], more: boolean}
-
-function price(value: number | null) {
-  if (value === null) return 'Cost unavailable'
-  if (value > 0 && value < 0.000001) return 'Est. < $0.000001'
-  return 'Est. $' + value.toFixed(6)
-}
 
 export function ConnectionHistory() {
   const {project, link} = useProject()
@@ -71,7 +65,7 @@ export function ConnectionHistory() {
         </>}
       </div>
       <div>
-        <span>{price(test.estimated_usd)}</span>
+        <span>{formatPrice(test.estimated_usd)}</span>
         {test.input_rate !== null && <small>${test.input_rate} in · ${test.output_rate} out per 1M</small>}
       </div>
       {test.error && <small className="testError">{test.error}</small>}

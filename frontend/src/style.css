@@ -266,3 +266,5 @@ summary { cursor: pointer; font-size: 13px; margin-top: 12px }
 
   .heading h1 { font-size: 22px }
 }
+
+.statusNotice { color: var(--green); font-size: 13px; display: flex; align-items: center; gap: 6px }

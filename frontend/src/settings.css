@@ -70,3 +70,83 @@
 @media (max-width: 760px) {
   .testRow { grid-template-columns: 1fr 1fr; padding: 16px }
 }
+.budgetGrid { margin-top: 20px }
+.budgetSettings .modelIntro { margin-top: 0 }
+.budgetSettings .settingsRow { margin-bottom: 6px }
+.budgetSettings .settingsRow label { margin-bottom: 14px }
+.budgetSettings label span { display: flex; justify-content: space-between; align-items: baseline; gap: 8px }
+.budgetSettings .budgetHint {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  width: auto;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.spendWarningBox {
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 192, 101, 0.5);
+  border-radius: 6px;
+  background: rgba(255, 192, 101, 0.08);
+  margin-bottom: 16px;
+  font-size: 12.5px;
+  color: var(--body);
+}
+.spendWarningBox strong { color: var(--amber); display: flex; align-items: center; gap: 6px }
+.spendWarningBox ul { margin: 6px 0 0; padding-left: 18px }
+.pricingList { display: grid; gap: 8px; margin-top: 16px }
+.pricingRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 12.5px;
+}
+.privacyControlsBlock {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--stroke);
+  display: grid;
+  gap: 12px;
+}
+.privacyConfirmBox {
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 149, 139, 0.45);
+  border-radius: 6px;
+  background: rgba(255, 149, 139, 0.07);
+  display: grid;
+  gap: 10px;
+}
+.privacyConfirmBox p { margin: 0; font-size: 12.5px; color: var(--body) }
+.privacyAudit .panelTitle h2 { display: flex; align-items: center; gap: 8px }
+.privacyAuditIntro { margin-top: 0; font-size: 13px }
+.auditRow {
+  padding: 14px 24px;
+  border-top: 1px solid var(--stroke);
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.auditRowTop, .auditMeta, .auditTags { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px }
+.auditRowTop strong { display: inline-flex; align-items: center; gap: 6px }
+.auditRowTop time { margin-left: auto }
+.auditMeta code { color: var(--muted); font-size: 12px }
+.auditMeta span { font-size: 12px; color: var(--muted) }
+.auditTags span {
+  padding: 2px 8px;
+  border: 1px solid var(--stroke);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--body);
+  font-size: 11.5px;
+}
+@media (max-width: 560px) {
+  .auditRow { padding: 14px 16px }
+  .auditRowTop time { margin-left: 0 }
+}

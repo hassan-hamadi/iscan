@@ -15,3 +15,9 @@ export async function request<T = void>(
   if (response.status === 204) return undefined as T
   return response.json()
 }
+
+export function formatPrice(value: number | null) {
+  if (value === null) return 'Cost unavailable'
+  if (value > 0 && value < 0.000001) return 'Est. < $0.000001'
+  return 'Est. $' + value.toFixed(6)
+}

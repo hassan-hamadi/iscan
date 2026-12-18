@@ -1,0 +1,111 @@
+.knowledgeControls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
+.knowledgeCreate { margin-bottom: 22px }
+.knowledgeCreate textarea, .knowledgeEdit textarea {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid #404442;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 13px 'Inter Variable', sans-serif;
+  line-height: 1.55;
+  resize: vertical;
+}
+.knowledgeFormRow { display: grid; grid-template-columns: 1fr 1fr; gap: 14px }
+.knowledgeFormActions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px }
+
+.entryTypePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 550;
+  border: 1px solid var(--stroke);
+  background: var(--bg);
+  color: var(--body);
+  width: fit-content;
+}
+.entryTypePill svg { width: 13px; height: 13px }
+.entryTypePill.access_policy { color: var(--green); border-color: rgba(118, 212, 162, 0.4); background: rgba(118, 212, 162, 0.1) }
+.entryTypePill.assumption { color: var(--amber); border-color: rgba(255, 192, 101, 0.45); background: rgba(255, 192, 101, 0.1) }
+.entryTypePill.question.open { color: var(--amber); border-color: rgba(255, 192, 101, 0.45); background: rgba(255, 192, 101, 0.1) }
+.entryTypePill.question.answered { color: var(--green); border-color: rgba(118, 212, 162, 0.4); background: rgba(118, 212, 162, 0.1) }
+
+.entryOriginTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--stroke);
+}
+.entryOriginTag.model { color: var(--amber); border-color: rgba(255, 192, 101, 0.35) }
+.entryOriginTag.human { color: var(--green); border-color: rgba(118, 212, 162, 0.35) }
+
+.entryRowBadges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
+.entryBodyBox {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  background: var(--bg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  font-size: 13.5px;
+  color: var(--text);
+}
+.entryBodyBox.codeExcerpt { font-family: monospace; font-size: 12.5px; max-height: 300px; overflow: auto }
+
+.entryMetaLine { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 12.5px; color: var(--muted); margin: 8px 0 14px }
+.entryMetaLine span { display: inline-flex; align-items: center; gap: 5px }
+
+.entrySubSection { border-top: 1px solid var(--stroke); margin-top: 18px; padding-top: 16px; display: grid; gap: 10px }
+.entrySubSection h4 { margin: 0; font-size: 13px; font-weight: 570; color: var(--text) }
+.linkRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 12.5px;
+}
+.linkRow:hover { background: var(--hover) }
+.versionItem {
+  padding: 10px 12px;
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  background: var(--bg);
+  display: grid;
+  gap: 5px;
+  font-size: 12.5px;
+}
+.versionItem p { margin: 0; font-size: 12.5px; white-space: pre-wrap }
+
+.recheckBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--amber);
+  border: 1px solid rgba(255, 192, 101, 0.45);
+  background: rgba(255, 192, 101, 0.1);
+}
+.recheckBadge svg { width: 12px; height: 12px }
+.deleteWarning { font-size: 12.5px }
+
+@media (max-width: 560px) {
+  .knowledgeFormRow { grid-template-columns: 1fr; gap: 0 }
+}
