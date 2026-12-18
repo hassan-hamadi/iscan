@@ -175,6 +175,29 @@ def test_delete_report(client):
     assert client.get(f"/api/reports/{reimported_id}").json()["count"] == 1
 
 
+def test_state_changing_requests_require_app_header(client):
+    """A cross-site form post cannot set a custom header, so API writes without it are refused."""
+    def without_header(method, url, **kwargs):
+        request = client.build_request(method, url, **kwargs)
+        del request.headers["X-Iscan-Request"]
+        return client.send(request)
+
+    form = {
+        "headers": {"Origin": "https://evil.example", "Content-Type": "application/x-www-form-urlencoded"},
+        "content": "x=1",
+    }
+    for path in (
+        "/api/projects/1/privacy/clear-interactions",
+        "/api/projects/1/questions/1/recheck",
+        "/api/projects/1/results/1/reviews/1/resume",
+        "/api/projects/1/results/1/reviews/1/finish-unresolved",
+    ):
+        assert without_header("POST", path, **form).status_code == 403
+    assert without_header("DELETE", "/api/reports/999").status_code == 403
+    assert without_header("GET", "/api/reports").status_code == 200
+    assert client.post("/api/projects/1/privacy/clear-interactions").status_code == 200
+
+
 def test_normalized_results_and_cascade(client):
     assert client.get("/api/results/999").status_code == 404
     items = [
@@ -229,7 +252,7 @@ def test_legacy_json_migration(tmp_path, monkeypatch):
             VALUES (?, ?, ?, ?, ?, ?, ?)
         """, (digest, report.name, report.checkout, report.revision, report.errors, 1, json.dumps([item])))
 
-    with TestClient(app.app) as client:
+    with TestClient(app.app, headers={"X-Iscan-Request": "1"}) as client:
         summaries = client.get("/api/reports").json()
         assert len(summaries) == 1
         legacy_id = summaries[0]["id"]

@@ -557,7 +557,7 @@ def test_review_worker_restart_recovery(tmp_path, monkeypatch, mock_http, wait_a
         return httpx2.Response(200, stream=httpx2.ByteStream(json.dumps(payload).encode()))
 
     mock_http(respond)
-    with TestClient(app.app) as client:
+    with TestClient(app.app, headers={"X-Iscan-Request": "1"}) as client:
         interrupted = client.get("/api/projects/1/results/1/reviews").json()["attempts"][0]
         assert interrupted["state"] == "failed" and "restart" in interrupted["error"].lower()
         resumed = wait_attempt(client, 1, 2)
@@ -711,6 +711,14 @@ def test_idor_prompt_evaluation_suite_and_replay(tmp_path):
 
     replayed = idor_review.read_report(out_file)
     assert replayed == summary
+    # No temperature is sent by default, matching the app; runs saved before it was recorded sent 0.0.
+    assert summary["temperature"] is None
+    header, *rows = out_file.read_text(encoding="utf-8").splitlines()
+    legacy = json.loads(header)
+    del legacy["temperature"]
+    legacy_file = tmp_path / "idor-legacy.jsonl"
+    legacy_file.write_text("\n".join([json.dumps(legacy), *rows]) + "\n", encoding="utf-8")
+    assert idor_review.read_report(legacy_file)["temperature"] == 0.0
 
 
 def test_inflight_duplicate_and_failed_attempt_preserves_ledger(client, tmp_path, mock_http, wait_attempt):
@@ -789,3 +797,25 @@ def test_review_event_stream_scoping_and_cleanup(tmp_path, monkeypatch):
         assert not worker.listeners
 
     asyncio.run(listen())
+
+
+def test_corrective_retry_never_exceeds_max_steps():
+    """If the forced final turn used the last step, an invalid submission fails instead of sending a retry."""
+    case = {**idor_review.load_cases()[0]}
+    case["budget"] = {**case["budget"], "max_steps": 2}
+    sent = []
+
+    def model(*, tools, max_output_tokens, temperature, **kw):
+        assert temperature is None
+        sent.append(max_output_tokens)
+        if len(sent) == 1:
+            read = llm.ToolCall("r1", "read_lines", {"path": "billing/views.py", "start_line": 1, "end_line": 5})
+            return llm.LLMResponse("", [read], 10, 10, 1)
+        return llm.LLMResponse("", [llm.ToolCall("s1", "submit_assessment", {"outcome": "bogus"})], 10, 10, 1)
+
+    row = idor_review.evaluate_case(case, provider="Ollama", base_url="http://127.0.0.1:11434/v1",
+                                    api_key=None, model="scripted", call_model=model)
+    assert len(sent) == 2 and row["steps_used"] == 2
+    assert "no turn for a corrective retry" in row["error"]
+    # The request's output cap is the same constant spend reservations use.
+    assert sent == [llm.MAX_OUTPUT_TOKENS] * 2

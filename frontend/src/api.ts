@@ -1,10 +1,13 @@
+// The backend rejects state-changing requests without this header, which blocks cross-site form posts.
+export const APP_HEADERS = {'X-Iscan-Request': '1'}
+
 export async function request<T = void>(
   path: string, method = 'GET', data?: object,
   fallback = 'Could not complete the request. Check your settings and try again.',
 ): Promise<T> {
   const response = await fetch('/api/' + path, {
     method, cache: 'no-store',
-    headers: data ? {'Content-Type': 'application/json'} : {},
+    headers: data ? {...APP_HEADERS, 'Content-Type': 'application/json'} : APP_HEADERS,
     body: data ? JSON.stringify(data) : undefined,
   })
   if (!response.ok) {

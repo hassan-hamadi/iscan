@@ -11,7 +11,7 @@ from backend import app, connections
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "DATABASE", tmp_path / "test.sqlite3")
     monkeypatch.setattr(connections, "os_keyring", lambda: None)
-    with TestClient(app.app) as client:
+    with TestClient(app.app, headers={"X-Iscan-Request": "1"}) as client:
         yield client
 
 

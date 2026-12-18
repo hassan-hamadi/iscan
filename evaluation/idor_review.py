@@ -86,7 +86,7 @@ def evaluate_case(
     api_key: str | None,
     model: str,
     version: str = review_prompts.DEFAULT_VERSION,
-    temperature: float | None = 0.0,
+    temperature: float | None = None,
     call_model=llm.chat_with_tools,
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as tmp:
@@ -176,6 +176,8 @@ def summarize_run(header: dict[str, Any], rows: list[dict[str, Any]]) -> dict[st
         "corpus_digest": header["corpus_digest"],
         "provider": header["provider"],
         "model": header["model"],
+        # Runs saved before this field existed sent temperature 0.0.
+        "temperature": header.get("temperature", 0.0),
         "total_cases": total,
         "valid_cases": valid,
         "passed_cases": passed,
@@ -195,7 +197,7 @@ def run_suite(
     model: str,
     version: str,
     out_path: Path,
-    temperature: float | None = 0.0,
+    temperature: float | None = None,
     call_model=llm.chat_with_tools,
 ) -> dict[str, Any]:
     cases = load_cases()
@@ -204,6 +206,7 @@ def run_suite(
         "started_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "provider": provider,
         "model": model,
+        "temperature": temperature,
         "prompt_version": prompt.version,
         "prompt_digest": prompt.digest,
         "corpus_digest": corpus_digest(cases),
@@ -254,6 +257,10 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--model", required=True)
     p_run.add_argument("--version", choices=list(review_prompts.VERSIONS), default=review_prompts.DEFAULT_VERSION)
     p_run.add_argument("--out", required=True, type=Path)
+    p_run.add_argument(
+        "--temperature", type=float, default=None,
+        help="Sampling temperature to send. Omitted by default, like the app, because some models reject it.",
+    )
 
     p_rep = sub.add_parser("report", help="Score and summarize a saved JSONL evaluation file.")
     p_rep.add_argument("file", type=Path)
@@ -275,6 +282,7 @@ def main(argv: list[str] | None = None) -> int:
         model=args.model,
         version=args.version,
         out_path=args.out,
+        temperature=args.temperature,
     )
     print(json.dumps(summary, indent=2))
     return 0

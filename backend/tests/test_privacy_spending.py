@@ -8,7 +8,7 @@ import time
 import httpx2
 import pytest
 
-from backend import app, connections, spending
+from backend import app, connections, llm, spending
 
 
 def _setup_repo_and_two_results(client, tmp_path: Path, monkeypatch, *, provider="OpenAI"):
@@ -196,13 +196,14 @@ def test_spending_pause_manual_raise_resume_and_finish_unresolved(client, tmp_pa
     assert defaults == spending.FACTORY_LIMITS
     assert client.put("/api/settings/spending", json={**defaults, "auto_increase": True}).status_code == 422
 
-    # Set $500/1M rates so Turn 1 (~2100 est tokens = ~$1.05 reserved, reconciles to $1.00 actual) succeeds,
-    # then Turn 2 (~$1.20 reserved) exceeds per_run_usd=$1.60 ($1.00 + ~$1.20 > $1.60) and PAUSES!
+    # Set $500/1M rates. Each turn reserves its input estimate plus the full output cap (llm.MAX_OUTPUT_TOKENS).
+    # Turn 1 (~1,560 + 4,096 tokens = ~$2.83 reserved, reconciles to $1.00 actual) succeeds,
+    # then Turn 2 (~$2.91 reserved) exceeds per_run_usd=$3.20 ($1.00 + ~$2.91 > $3.20) and PAUSES!
     client.put("/api/settings/pricing", json={
         "provider": "OpenAI", "model": "gpt-demo", "input_rate": 500.0, "output_rate": 500.0,
     }).raise_for_status()
     client.put("/api/settings/spending", json={
-        "per_run_usd": 1.60,
+        "per_run_usd": 3.20,
         "per_day_usd": 5.00,
         "per_month_usd": 25.00,
         "warning_pct": 80,
@@ -254,10 +255,10 @@ def test_spending_pause_manual_raise_resume_and_finish_unresolved(client, tmp_pa
     assert paused["read_calls_used"] == 1 and paused["steps_used"] == 1
     assert calls["count"] == 1  # Turn 2 was NOT sent!
 
-    # Manually raise per_run_usd to $3.00 and Resume -> continues directly from Turn 2 without redoing Turn 1!
+    # Manually raise per_run_usd to $5.00 and Resume -> continues directly from Turn 2 without redoing Turn 1!
     client.put("/api/settings/spending", json={
-        "per_run_usd": 3.00,
-        "per_day_usd": 2.40,  # Keep daily limit tight enough to trigger >=80% warning after resume!
+        "per_run_usd": 5.00,
+        "per_day_usd": 5.00,
         "per_month_usd": 25.00,
         "warning_pct": 80,
         "max_concurrency": 2,
@@ -273,12 +274,20 @@ def test_spending_pause_manual_raise_resume_and_finish_unresolved(client, tmp_pa
     assert calls["count"] == 2  # Exactly 1 extra turn!
     assert done["reconciled_usd"] == pytest.approx(2.0)
 
-    # Daily spend is now $2.00 / $2.40 (83.3% >= 80% warning threshold)!
+    # Lower the daily limit so daily spend is now $2.00 / $2.40 (83.3% >= 80% warning threshold)!
+    client.put("/api/settings/spending", json={
+        "per_run_usd": 5.00,
+        "per_day_usd": 2.40,
+        "per_month_usd": 25.00,
+        "warning_pct": 80,
+        "max_concurrency": 2,
+        "auto_increase": False,
+    }).raise_for_status()
     spend_now = client.get("/api/settings/spending").json()
     assert spend_now["usage"]["day_pct"] >= 80.0
     assert any("daily spend" in w.lower() for w in spend_now["warnings"])
 
-    # Starting r2 hits daily limit ($2.00 + ~$1.30 > $2.40) -> pauses immediately; test Finish unresolved!
+    # Starting r2 hits daily limit ($2.00 + ~$2.83 > $2.40) -> pauses immediately; test Finish unresolved!
     a2_id = client.post(f"/api/projects/1/results/{r2}/reviews", json={}).json()["id"]
     paused_r2 = wait_attempt(client, 1, r2, a2_id)
     assert paused_r2["state"] == "paused"
@@ -291,6 +300,54 @@ def test_spending_pause_manual_raise_resume_and_finish_unresolved(client, tmp_pa
     assert u_data["state"] == "completed"
     assert u_data["final_outcome"] == "open_question"
     assert u_data["layers"]["route_middleware"]["reason"] == "spending_limit_paused"
+
+
+def test_reservation_covers_full_output_cap(client, tmp_path, monkeypatch, mock_http, wait_attempt):
+    """A limit that would fit a small output reservation but not the request's real cap pauses before sending."""
+    _, _, (r1, _), _ = _setup_repo_and_two_results(client, tmp_path, monkeypatch, provider="OpenAI")
+    client.put("/api/settings/pricing", json={
+        "provider": "OpenAI", "model": "gpt-demo", "input_rate": 500.0, "output_rate": 500.0,
+    }).raise_for_status()
+    limits = {"per_day_usd": 10.00, "per_month_usd": 25.00, "warning_pct": 80, "max_concurrency": 1, "auto_increase": False}
+    # Turn 1 is ~1,560 input tokens: ~$1.29 with 1,024 output tokens reserved, ~$2.83 with the full 4,096.
+    client.put("/api/settings/spending", json={**limits, "per_run_usd": 2.00}).raise_for_status()
+    bodies = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        line = json.loads(body["messages"][1]["content"])["finding"]["start_line"]
+        args = {
+            "outcome": "conflicts_with_policy",
+            "summary": "Unscoped lookup.",
+            "layers": {
+                "route_middleware": {"status": "not_applicable", "summary": "n/a", "evidence": []},
+                "controller_view": {"status": "checked", "summary": "No check", "evidence": [{"path": "billing/views.py", "start_line": line, "end_line": line}]},
+                "policy_permission": {"status": "not_applicable", "summary": "n/a", "evidence": []},
+                "model_scope": {"status": "not_applicable", "summary": "n/a", "evidence": []},
+            },
+            "policy_question": None,
+            "assumptions": [],
+        }
+        payload = {
+            "choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "s1", "type": "function", "function": {"name": "submit_assessment", "arguments": json.dumps(args)}},
+            ]}}],
+            "usage": {"prompt_tokens": 400, "completion_tokens": 100},
+        }
+        return httpx2.Response(200, stream=httpx2.ByteStream(json.dumps(payload).encode()))
+
+    mock_http(respond)
+    a1 = client.post(f"/api/projects/1/results/{r1}/reviews", json={}).json()["id"]
+    paused = wait_attempt(client, 1, r1, a1)
+    assert paused["state"] == "paused" and paused["steps_used"] == 0
+    assert "per-run spending limit" in paused["pause_reason"].lower()
+    assert bodies == []
+
+    client.put("/api/settings/spending", json={**limits, "per_run_usd": 3.00}).raise_for_status()
+    client.post(f"/api/projects/1/results/{r1}/reviews/{a1}/resume").raise_for_status()
+    assert wait_attempt(client, 1, r1, a1)["state"] == "completed"
+    assert [b["max_completion_tokens"] for b in bodies] == [llm.MAX_OUTPUT_TOKENS]
 
 
 def test_concurrent_workers_and_inflight_reservation_coordination(client, tmp_path, monkeypatch, mock_http, wait_attempt):
@@ -338,13 +395,13 @@ def test_concurrent_workers_and_inflight_reservation_coordination(client, tmp_pa
 
 def test_inflight_reservation_blocks_second_concurrent_request_over_daily_limit(client, tmp_path, monkeypatch, mock_http, wait_attempt):
     _, _, (r1, r2), _ = _setup_repo_and_two_results(client, tmp_path, monkeypatch, provider="OpenAI")
-    # $500/1M rates; each turn reserves ~$1.10. Daily limit $2.00 fits 1 in-flight request, NOT 2 simultaneously!
+    # $500/1M rates; each turn reserves ~$2.83. Daily limit $4.00 fits 1 in-flight request, NOT 2 simultaneously!
     client.put("/api/settings/pricing", json={
         "provider": "OpenAI", "model": "gpt-demo", "input_rate": 500.0, "output_rate": 500.0,
     }).raise_for_status()
     client.put("/api/settings/spending", json={
-        "per_run_usd": 2.00,
-        "per_day_usd": 2.00,
+        "per_run_usd": 4.00,
+        "per_day_usd": 4.00,
         "per_month_usd": 25.00,
         "warning_pct": 80,
         "max_concurrency": 2,
@@ -385,7 +442,7 @@ def test_inflight_reservation_blocks_second_concurrent_request_over_daily_limit(
     try:
         a1 = client.post(f"/api/projects/1/results/{r1}/reviews", json={}).json()["id"]
         assert entered.wait(2)
-        # While a1 is mid-flight holding a ~$1.35 reservation, enqueue a2 -> a2 MUST pause on daily limit!
+        # While a1 is mid-flight holding a ~$2.83 reservation, enqueue a2 -> a2 MUST pause on daily limit!
         a2 = client.post(f"/api/projects/1/results/{r2}/reviews", json={}).json()["id"]
         paused2 = wait_attempt(client, 1, r2, a2)
         assert paused2["state"] == "paused"
@@ -396,7 +453,7 @@ def test_inflight_reservation_blocks_second_concurrent_request_over_daily_limit(
 
     done1 = wait_attempt(client, 1, r1, a1)
     assert done1["state"] == "completed"
-    # After a1 reconciles down from ~$1.35 reserved to $0.50 actual, resuming a2 now fits under $2.00 daily limit!
+    # After a1 reconciles down from ~$2.83 reserved to $0.50 actual, resuming a2 now fits under $4.00 daily limit!
     client.post(f"/api/projects/1/results/{r2}/reviews/{a2}/resume").raise_for_status()
     done2 = wait_attempt(client, 1, r2, a2)
     assert done2["state"] == "completed"
@@ -448,7 +505,7 @@ def test_resume_after_policy_edit_and_delete_preserves_provenance(client, tmp_pa
         "provider": "OpenAI", "model": "gpt-demo", "input_rate": 500.0, "output_rate": 500.0,
     }).raise_for_status()
     client.put("/api/settings/spending", json={
-        "per_run_usd": 1.60, "per_day_usd": 10.00, "per_month_usd": 25.00,
+        "per_run_usd": 3.20, "per_day_usd": 10.00, "per_month_usd": 25.00,
         "warning_pct": 80, "max_concurrency": 1, "auto_increase": False,
     }).raise_for_status()
 
@@ -490,7 +547,7 @@ def test_resume_after_policy_edit_and_delete_preserves_provenance(client, tmp_pa
     # Case A: Edit policy (v1 -> v2) while attempt is paused; resumed attempt must record v1 and flag Needs recheck!
     a1_id = client.post(f"/api/projects/1/results/{r1}/reviews", json={}).json()["id"]
     paused1 = wait_attempt(client, 1, r1, a1_id)
-    assert paused1["state"] == "paused"
+    assert paused1["state"] == "paused" and paused1["steps_used"] == 1
 
     edited_secret = "V2_STRICT_ADMIN_ONLY_POLICY_PHRASE"
     client.put(f"/api/projects/1/knowledge/{policy_id}", json={
@@ -516,12 +573,12 @@ def test_resume_after_policy_edit_and_delete_preserves_provenance(client, tmp_pa
     # Case B: Delete policy while attempt on r2 is paused -> checkpoint scrubbed immediately, resume succeeds cleanly
     # without FK crash, marks source_removed, flags Needs recheck, and gatekeeper refuses conflicts_with_policy!
     client.put("/api/settings/spending", json={
-        "per_run_usd": 1.60, "per_day_usd": 15.00, "per_month_usd": 25.00,
+        "per_run_usd": 3.20, "per_day_usd": 15.00, "per_month_usd": 25.00,
         "warning_pct": 80, "max_concurrency": 1, "auto_increase": False,
     }).raise_for_status()
     a2_id = client.post(f"/api/projects/1/results/{r2}/reviews", json={}).json()["id"]
     paused2 = wait_attempt(client, 1, r2, a2_id)
-    assert paused2["state"] == "paused"
+    assert paused2["state"] == "paused" and paused2["steps_used"] == 1
 
     assert client.delete(f"/api/projects/1/knowledge/{policy_id}").status_code == 204
     with closing(app.connect()) as db:

@@ -128,7 +128,7 @@ def test_restart_resumes_queue_and_marks_interruption(tmp_path, monkeypatch):
             evidence.add(db, 1, 1, evidence.Evidence(**SOURCE))
             db.commit()
     assert quote_worker.claim(app.connect)["id"] == 1
-    with TestClient(app.app) as client:
+    with TestClient(app.app, headers={"X-Iscan-Request": "1"}) as client:
         assert finished(client)["checks"][0]["state"] == "matched"
         old = client.get(BASE).json()[1]["checks"][0]
         assert old["state"] == "failed" and "restart" in old["error"]

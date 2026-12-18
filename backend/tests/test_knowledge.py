@@ -314,3 +314,32 @@ def test_short_and_punctuation_knowledge_search(client):
 
     # Non-matching short query returns empty list.
     assert client.get("/api/projects/1/knowledge", params={"q": "zz"}).json()["entries"] == []
+
+
+def test_policy_scope_matching_is_exact_or_path_prefix(client):
+    """An unrelated policy must not reach confirmed_policies, since that unlocks gatekeeper verdicts."""
+    item = dict(rule="demo", path="app/users/views.py", start=1, end=1, severity="INFO",
+                message="Unscoped invoice lookup", source="x = 1", unavailable=None)
+    report = client.post("/api/reports", json=dict(name="r.json", checkout="demo", revision="", errors=0, results=[item]))
+    result = client.get(f"/api/reports/{report.json()['id']}").json()["results"][0]
+    assert knowledge.derive_finding_scope(result) == "users"
+
+    def policy(title, scope):
+        body = "Only invoice owners may view users invoice records."
+        created = client.post("/api/projects/1/knowledge", json={
+            "entry_type": "access_policy", "title": title, "body": body, "scope": scope,
+        })
+        assert created.status_code == 201
+
+    # Text matching FTS keywords does not help: policies are retrieved by scope or direct link only.
+    for title, scope in [("substring", "user"), ("superstring", "users_admin"), ("path substring", "sers/views"),
+                         ("fallback scope", "project"), ("partial segment", "app/user"), ("other", "billing")]:
+        policy(title, scope)
+    for title, scope in [("exact", "Users"), ("directory", "app/users"), ("file", "app/users/views.py"),
+                         ("blank", ""), ("star", "*")]:
+        policy(title, scope)
+
+    with closing(app.connect()) as db, db:
+        context = knowledge.assemble_context(db, 1, result["id"], result, "", write_cache=False)
+    assert sorted(p["title"] for p in context["confirmed_policies"]) == ["blank", "directory", "exact", "file", "star"]
+

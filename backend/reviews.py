@@ -619,7 +619,7 @@ def execute_review(
         ledger_id: int | None = None
         if before_model_call is not None:
             try:
-                ledger_id = before_model_call(turn_estimate, 1024)
+                ledger_id = before_model_call(turn_estimate, llm.MAX_OUTPUT_TOKENS)
             except spending.SpendingLimitPaused as exc:
                 raise ReviewPaused(
                     str(exc),
@@ -640,6 +640,7 @@ def execute_review(
                 system_prompt=prompt.full_system,
                 messages=messages,
                 tools=tools_for_turn,
+                max_output_tokens=llm.MAX_OUTPUT_TOKENS,
                 temperature=temperature,
             )
             sent_outbound = True
@@ -736,6 +737,10 @@ def execute_review(
         nonlocal correction_used
         if correction_used:
             raise ReviewValidationError(f"Assessment validation failed after retry ({reason}).")
+        if steps_used >= max_steps:
+            raise ReviewValidationError(
+                f"Assessment validation failed ({reason}) and the step budget leaves no turn for a corrective retry."
+            )
         correction_used = True
         messages.append({"role": "user", "content": review_prompts.CORRECTION_TEMPLATE.format(reason=reason)})
         retry_response = invoke(
@@ -1104,7 +1109,7 @@ def preview_review(db: sqlite3.Connection, project_id: int, result_id: int, req:
         in_rate, out_rate = req.prices.input, req.prices.output
     else:
         in_rate, out_rate = spending.get_model_pricing(db, profile_row["provider"], project["model"])
-    est_first_turn_usd = spending.estimate_usd(est_in, 1024, in_rate, out_rate)
+    est_first_turn_usd = spending.estimate_usd(est_in, llm.MAX_OUTPUT_TOKENS, in_rate, out_rate)
     spend_state = spending.summary(db)
 
     return {

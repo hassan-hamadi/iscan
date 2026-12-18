@@ -188,6 +188,10 @@ def initialize(db: sqlite3.Connection) -> None:
     db.execute("CREATE INDEX IF NOT EXISTS context_cache_project ON context_cache(project_id)")
 
 
+# Bump when assemble_context's selection rules change, so cached contexts built under old rules are not reused.
+CONTEXT_RULES_VERSION = 2
+
+
 def normalize_scope(scope: str) -> str:
     return re.sub(r"\s+", " ", scope.strip().replace("\\", "/")).strip("/")
 
@@ -259,7 +263,7 @@ def _project_knowledge_digest(db: sqlite3.Connection, project_id: int) -> str:
         WHERE project_id = ?
         ORDER BY id ASC
     """, (project_id,)).fetchall()
-    payload = [tuple(row) for row in rows]
+    payload = [CONTEXT_RULES_VERSION, [tuple(row) for row in rows]]
     return hashlib.sha256(json.dumps(payload).encode("utf-8")).hexdigest()
 
 
@@ -891,16 +895,19 @@ def answer_question(
 
 
 def _scope_matches(entry_scope: str, finding_scope: str, file_path: str) -> bool:
+    """Exact scope name, or a directory prefix of the finding's path on a segment boundary.
+
+    Only a blank scope or "*" is project-wide. A matched access policy satisfies the
+    gatekeeper's confirmed-policy check, so loose matches here would unlock verdicts.
+    "project" is not a wildcard because derive_finding_scope uses it for findings without a path.
+    """
     es = normalize_scope(entry_scope).lower()
-    if es in ("", "*", "all", "global", "project"):
+    if es in ("", "*"):
         return True
-    fs = normalize_scope(finding_scope).lower()
-    fp = file_path.replace("\\", "/").lower()
-    if es == fs or (fs and (es in fs or fs in es)):
+    if es == normalize_scope(finding_scope).lower():
         return True
-    if fp and (es in fp or fp.startswith(es + "/")):
-        return True
-    return False
+    fp = file_path.replace("\\", "/").strip("/").lower()
+    return bool(fp) and (fp == es or fp.startswith(es + "/"))
 
 
 def assemble_context(
@@ -982,7 +989,9 @@ def assemble_context(
             if _scope_matches(row["scope"], finding_scope, file_path):
                 add_row(row, "scope_match")
 
-    # 3. Bounded FTS5 keyword search when direct/scope links leave a gap.
+    # 3. Bounded FTS5 keyword search when direct/scope links leave a gap. Access policies are
+    # excluded: a keyword hit is not proof a policy applies, and any policy in context counts
+    # as confirmed for the gatekeeper.
     meta = finding.get("metadata") or {}
     raw_terms = " ".join([
         finding_scope,
@@ -1002,7 +1011,7 @@ def assemble_context(
                 JOIN knowledge_entries e ON e.id = f.entry_id
                 JOIN knowledge_versions v ON v.entry_id = e.id AND v.version = e.current_version
                 WHERE f.project_id = ? AND knowledge_fts MATCH ?
-                  AND e.entry_type IN ('access_policy', 'code_observation', 'assumption')
+                  AND e.entry_type IN ('code_observation', 'assumption')
                 ORDER BY bm25(knowledge_fts)
                 LIMIT 6
             """, (project_id, fts)).fetchall()

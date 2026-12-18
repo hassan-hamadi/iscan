@@ -10,6 +10,8 @@ import httpx2
 from . import connections
 
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+# Spend reservations use this same cap, so the cost reserved before a call covers the most the call can output.
+MAX_OUTPUT_TOKENS = 4096
 
 
 class LLMError(Exception):
@@ -246,7 +248,7 @@ def chat_with_tools(
     system_prompt: str,
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]],
-    max_output_tokens: int = 4096,
+    max_output_tokens: int = MAX_OUTPUT_TOKENS,
     temperature: float | None = None,
     timeout: float = 120.0,
 ) -> LLMResponse:

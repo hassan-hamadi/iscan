@@ -57,7 +57,32 @@ async def lifespan(app):
         await quote_worker.stop()
 
 
+APP_HEADER = (b"x-iscan-request", b"1")
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+class RequireAppHeader:
+    """Reject state-changing API calls that lack the app's custom header.
+
+    A cross-site page can submit a form POST without a CORS preflight, but it cannot add a
+    custom header without one, and this app never grants CORS. So the header proves the
+    request came from iscan's own UI or a local client, not from another site in the browser.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if (scope["type"] == "http" and scope["method"] not in SAFE_METHODS
+                and scope["path"].startswith("/api/") and APP_HEADER not in scope["headers"]):
+            response = JSONResponse({"detail": "Missing the X-Iscan-Request header."}, status_code=403)
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+app.add_middleware(RequireAppHeader)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
 
 

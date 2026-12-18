@@ -20,7 +20,7 @@ Open [the local dashboard](http://127.0.0.1:8000). The first start uses uv to se
 
 Start with **Local** or choose **+ New project** in the top bar. Each project has its own Review, Manual reports, Knowledge graph, Questions, History, triage decisions, budget overrides, and model selection. Importing the same snapshot twice in one project reopens it. Importing it in another project creates an independent copy. Existing archives open under Local after the upgrade.
 
-In **Settings**, give the project a name and optionally connect a local checkout. Each folder can belong to one project. Manual reports prefill that path. Clear the field for a JSON-only import, or change the connected folder in Settings. Changing the folder leaves saved snapshots intact. Projects organize data for one local user. Keep the server on loopback.
+In **Settings**, give the project a name and optionally connect a local checkout. Each folder can belong to one project. Manual reports prefill that path. Clear the field for a JSON-only import, or change the connected folder in Settings. Changing the folder leaves saved snapshots intact. Projects organize data for one local user. Keep the server on loopback. The API refuses `POST`, `PUT`, and `DELETE` requests that lack an `X-Iscan-Request: 1` header, so other websites open in your browser cannot trigger actions. Scripts calling the API must send it.
 
 ## Test a model connection
 
@@ -73,6 +73,7 @@ All six top-bar tabs (**Review**, **Manual reports**, **Knowledge graph**, **Que
    - Every cited `path:start-end` range must appear in that attempt's read ledger (one corrective retry is allowed on malformed JSON or invalid citations).
    - If any layer is `unread` or the attempt hits its read, step, or token budget, Python blocks `Matches policy` and `Conflicts with policy` and downgrades the verdict to **Open question** with the exact unread target recorded.
    - If no confirmed **Access policy** exists in the project's knowledge store for that scope, Python keeps the verdict as **Open question** and opens or links a deduplicated question in **Questions**.
+   - A policy applies to a finding when it is linked to that finding (for example, by answering its question), when its scope equals the finding's scope name, or when its scope is a folder or file path containing the finding. A blank scope or `*` applies project-wide. Partial names do not match, so a `user` policy does not cover a `users` finding.
 6. Click any citation chip in the **Checked vs. Unchecked layers** checklist to inspect the immutable source excerpt saved in SQLite, or click any **Linked knowledge versions** chip to inspect the exact policy, observation, assumption, or question version used. Use **Preview retry** or **Extend allowance & preview** (`+8` read calls, `+10` steps, `+32,000` input tokens) when tracing stops at a budget limit. Running an AI assessment never changes **Manual triage**.
 
 Open tabs receive project-scoped assessment and knowledge updates over server-sent events (`/api/projects/<id>/review-events`) with a five-second polling fallback. On server restart, queued assessments resume, paused assessments stay preserved, orphaned spend reservations are released, and interrupted running assessments are marked failed so you can retry.
@@ -82,7 +83,7 @@ Open tabs receive project-scoped assessment and knowledge updates over server-se
 - **Outbound previews:** Starting or retrying an AI review displays the provider, endpoint URL, local vs. hosted indicator, allowed repository read scope, blocked exclusions, data categories, estimated first-turn cost, and inspectable initial JSON before any request is sent.
 - **Outbound privacy audit:** Open **History** to inspect every recorded outbound model turn for the active project (provider, model, endpoint, data categories, transmitted file paths, and token counts). Credentials never appear in previews, logs, or SQLite.
 - **Clear local interactions:** Use **Clear local model interactions** in **Settings** or **History** to delete local copies of AI attempts, outbound audit entries, and connection tests for the active project. Clearing deletes local copies held by iscan only and cannot remove data already received by an external provider. Saved reports, manual triage, manual evidence, knowledge entries, and active spending totals remain intact.
-- **Spending limits and pricing:** Open **Settings** to configure USD spending limits (defaults: `$2` per run, `$5` per day, `$25` per month, `80%` warning threshold, `2` concurrent model requests, automatic increases permanently off) and custom USD per 1M input/output token rates per model. Before each model turn, iscan atomically reserves estimated spend in SQLite across concurrent requests and reconciles with provider-reported usage afterward. When a limit would be exceeded, the run pauses with its progress preserved so you can raise the limit manually and **Resume review**, resume later, or **Finish with unresolved items**. Local models without saved rates mark cost unavailable and show generation speed in tokens per second.
+- **Spending limits and pricing:** Open **Settings** to configure USD spending limits (defaults: `$2` per run, `$5` per day, `$25` per month, `80%` warning threshold, `2` concurrent model requests, automatic increases permanently off) and custom USD per 1M input/output token rates per model. Before each model turn, iscan atomically reserves spend in SQLite across concurrent requests and reconciles with provider-reported usage afterward. The reservation covers the turn's estimated input plus its full 4,096-token output allowance, so a turn cannot push spending past a limit. The preview's estimated first-turn cost uses the same allowance. When a limit would be exceeded, the run pauses with its progress preserved so you can raise the limit manually and **Resume review**, resume later, or **Finish with unresolved items**. Local models without saved rates mark cost unavailable and show generation speed in tokens per second.
 
 ### Knowledge graph and Questions
 
@@ -168,6 +169,8 @@ A separate labeled evaluation suite tests the versioned IDOR reviewer prompts ([
 uv run --locked python -m evaluation.idor_review run --provider Ollama --model <model-id> --version v1 --out /tmp/idor-v1.jsonl
 uv run --locked python -m evaluation.idor_review report /tmp/idor-v1.jsonl
 ```
+
+Like the app, the runner sends no temperature unless you pass `--temperature <value>`, because some models reject a non-default value. The run file and summary record the temperature used. Run files saved before this option existed report `0.0`, the value they sent.
 
 ### Application development
 

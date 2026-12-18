@@ -1,4 +1,4 @@
-import { request } from './api'
+import { APP_HEADERS, request } from './api'
 
 const maxLines = 500
 const maxExcerpt = 65536
@@ -328,7 +328,7 @@ export function archivePath(projectId: number, path: string) {
 }
 
 export async function deleteReport(projectId: number, id: number) {
-  const response = await fetch('/api/' + archivePath(projectId, 'reports/' + id), {method: 'DELETE'})
+  const response = await fetch('/api/' + archivePath(projectId, 'reports/' + id), {method: 'DELETE', headers: APP_HEADERS})
   if (!response.ok) throw new Error('Could not delete this report. Try again.')
 }
 
