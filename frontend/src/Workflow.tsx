@@ -1,10 +1,10 @@
 import {
-  AlertCircle, AlertTriangle, ArrowUpRight, Check, CheckCircle2,
-  Clock3, FileText, HelpCircle, MessageCircleQuestion, PauseCircle, ShieldCheck,
+  AlertCircle, AlertTriangle, ArrowUpRight, Ban, Check, CheckCircle2,
+  Clock3, FileText, HelpCircle, Hourglass, MessageCircleQuestion, PauseCircle, ShieldCheck,
 } from 'lucide-react'
 import { useProject } from './projects'
 import type { Counts } from './Evidence'
-import type { ReviewSummary } from './Assessment'
+import { stateLabel, waitingLabel, type ReviewSummary } from './Assessment'
 
 function questionPresentation(review?: ReviewSummary) {
   if (review?.question_id && review.question_status === 'open') {
@@ -21,13 +21,19 @@ function assessmentPresentation(review?: ReviewSummary) {
     return {Icon: ShieldCheck, label: 'Run AI review', cls: ''}
   }
   if (review.state === 'queued' || review.state === 'running') {
-    return {Icon: Clock3, label: review.state === 'queued' ? 'Queued' : 'Reviewing…', cls: ''}
+    return {Icon: Clock3, label: stateLabel(review), cls: ''}
+  }
+  if (review.state === 'waiting') {
+    return {Icon: Hourglass, label: waitingLabel(review), cls: 'open_question'}
   }
   if (review.state === 'failed') {
     return {Icon: AlertCircle, label: 'Review failed', cls: 'failed'}
   }
+  if (review.state === 'cancelled') {
+    return {Icon: Ban, label: 'Review cancelled', cls: ''}
+  }
   if (review.state === 'paused') {
-    return {Icon: PauseCircle, label: 'Paused (limit)', cls: 'open_question'}
+    return {Icon: PauseCircle, label: stateLabel(review), cls: 'open_question'}
   }
   if (review.needs_recheck) {
     return {Icon: AlertTriangle, label: 'Needs recheck', cls: 'open_question'}
@@ -56,7 +62,10 @@ export function Workflow({
     ? counts.attention + ' to review' : counts.total + (counts.total === 1 ? ' quote found' : ' quotes found')
   const question = questionPresentation(review)
   const QuestionIcon = question.Icon
-  const assessment = assessmentPresentation(review)
+  const base = assessmentPresentation(review)
+  const assessment = review?.covered_by_result_id
+    ? {...base, label: 'Group review: ' + base.label}
+    : base
   const AssessmentIcon = assessment.Icon
   return <div className="path">
     <a className="step complete" href={source}>

@@ -10,11 +10,28 @@ import './settings.css'
 
 type Props = {onSaved: (p: Project) => void}
 
+type IgnoreRulesInfo = {
+  default_ignores: string[]
+  blocked_dirs: string[]
+  blocked_patterns: string[]
+  max_patterns: number
+  max_pattern_length: number
+}
+
 export function ProjectForm({create = false, onSaved}: Props & {create?: boolean}) {
   const {project, link} = useProject()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
+  const [rules, setRules] = useState<IgnoreRulesInfo>()
+  const overrides = create ? {extra: [], unignore: []} : project.ignore_overrides
+  const overridesKey = project.id + JSON.stringify(overrides)
+
+  useEffect(() => {
+    request<IgnoreRulesInfo>('settings/ignore-rules')
+      .then(setRules)
+      .catch(() => setError('Could not load the default ignore list. Ignore rules are unchanged when you save.'))
+  }, [])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -23,7 +40,12 @@ export function ProjectForm({create = false, onSaved}: Props & {create?: boolean
     setError('')
     try {
       const fields = new FormData(form)
-      const data = {name: fields.get('name'), checkout_path: fields.get('checkout_path')}
+      const data: Record<string, unknown> = {name: fields.get('name'), checkout_path: fields.get('checkout_path')}
+      // Without the default list loaded the form cannot show every choice, so leave saved rules unchanged.
+      if (rules) data.ignore_overrides = {
+        extra: String(fields.get('ignore_extra') ?? '').split('\n').map(line => line.trim()).filter(Boolean),
+        unignore: fields.getAll('ignore_unignore').map(String),
+      }
       const result = await request<Project>(create ? 'projects' : 'projects/' + project.id, create ? 'POST' : 'PUT', data)
       onSaved(result)
       if (create && form.isConnected) location.hash = projectLink(result.id, 'settings')
@@ -48,6 +70,29 @@ export function ProjectForm({create = false, onSaved}: Props & {create?: boolean
             defaultValue={create ? '' : project.checkout_path ?? ''} placeholder="Optional local folder"/>
         </label>
         <p>Manual reports use this folder by default. Leave it blank for a project without a connected checkout.</p>
+        {rules && <details className="ignoreRules">
+          <summary>
+            AI review ignore rules
+            {(overrides.extra.length + overrides.unignore.length) > 0
+              ? ` (${overrides.extra.length} added, ${overrides.unignore.length} un-ignored)` : ''}
+          </summary>
+          <p>
+            AI review tools only see files that git lists for this checkout (with .gitignore applied), minus the
+            default ignore list below and your project rules. Secret files ({rules.blocked_dirs.join(', ')},{' '}
+            {rules.blocked_patterns.join(', ')}) and .gitignore rules always apply.
+          </p>
+          <label>Also ignore (one pattern per line)
+            <textarea key={overridesKey} name="ignore_extra" rows={3} maxLength={rules.max_patterns * (rules.max_pattern_length + 1)}
+              defaultValue={overrides.extra.join('\n')} placeholder="For example: docs or legacy/*.php"/>
+          </label>
+          <fieldset className="ignoreChoices" key={overridesKey}>
+            <legend>Read these default-ignored paths anyway</legend>
+            {rules.default_ignores.map(pattern => <label key={pattern}>
+              <input type="checkbox" name="ignore_unignore" value={pattern} defaultChecked={overrides.unignore.includes(pattern)}/>
+              {pattern}
+            </label>)}
+          </fieldset>
+        </details>}
         {error && <p role="alert">{error}</p>}
         {saved && <p role="status">Project saved.</p>}
         <button className="primary">{create ? <><Plus/>Create project</> : <><Save/>Save project</>}</button>
@@ -76,6 +121,9 @@ export function Settings({onSaved}: Props) {
       <ProjectBudgetSettings globalVersion={globalVersion}/>
     </div>
     <div className="library budgetGrid">
+      <ReviewBehaviorSettings/>
+    </div>
+    <div className="library budgetGrid">
       <SpendingSettings version={spendingVersion} onChanged={() => setSpendingVersion(v => v + 1)}/>
       <PricingAndPrivacySettings
         version={spendingVersion}
@@ -84,6 +132,100 @@ export function Settings({onSaved}: Props) {
       />
     </div>
   </main>
+}
+
+type BudgetReachedAction = 'ask' | 'continue' | 'finalize'
+type ReviewSettingsPayload = {
+  budget_reached_action: BudgetReachedAction
+  auto_refresh_stale: boolean
+  factory: {budget_reached_action: BudgetReachedAction, auto_refresh_stale: boolean}
+}
+
+export type SemgrepStatus = {available: boolean, path: string | null, version: string | null, message: string | null}
+
+const BUDGET_ACTION_OPTIONS: {value: BudgetReachedAction, label: string}[] = [
+  {value: 'ask', label: 'Ask me (pause with Continue and Finalize)'},
+  {value: 'continue', label: 'Always continue (up to 2 times per review, then ask)'},
+  {value: 'finalize', label: 'Always finalize (ask the model for its final answer)'},
+]
+
+function ReviewBehaviorSettings() {
+  const [data, setData] = useState<ReviewSettingsPayload>()
+  const [action, setAction] = useState<BudgetReachedAction>('ask')
+  const [autoRefresh, setAutoRefresh] = useState(false)
+  const [semgrep, setSemgrep] = useState<SemgrepStatus>()
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    request<ReviewSettingsPayload>('settings/review')
+      .then(payload => {
+        setData(payload)
+        setAction(payload.budget_reached_action)
+        setAutoRefresh(payload.auto_refresh_stale)
+      })
+      .catch(() => setError('Could not load review settings.'))
+    request<SemgrepStatus>('settings/semgrep')
+      .then(setSemgrep)
+      .catch(() => setSemgrep({available: false, path: null, version: null, message: 'Could not check for Semgrep.'}))
+  }, [])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const saved = await request<ReviewSettingsPayload>(
+        'settings/review', 'PUT', {budget_reached_action: action, auto_refresh_stale: autoRefresh},
+      )
+      setData(saved)
+      setAction(saved.budget_reached_action)
+      setAutoRefresh(saved.auto_refresh_stale)
+      setNotice('Review settings saved.')
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <section className="budgetSettings">
+    <div className="panelTitle"><h2>Review behavior</h2><SlidersHorizontal/></div>
+    <form className="inside importForm" onSubmit={submit} onChange={() => {setNotice(''); setError('')}}>
+      {!data && !error && <p role="status">Loading review settings…</p>}
+      {data && <fieldset disabled={busy}>
+        <label>When a review reaches its read or step allowance
+          <select value={action} onChange={e => setAction(e.target.value as BudgetReachedAction)}>
+            {BUDGET_ACTION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </label>
+        <p className="modelIntro">
+          Continue resets the read and step allowance and keeps tracing. Finalize asks for the final answer now.
+          The input token cap always finalizes, because continuing cannot make the conversation smaller.
+          Spending limits still apply either way.
+        </p>
+        <label className="checkboxLabel">
+          <input type="checkbox" checked={autoRefresh} onChange={e => setAutoRefresh(e.target.checked)}/>
+          Refresh moved excerpts automatically when a report opens
+        </label>
+        <p className="modelIntro">
+          Off by default. When the checkout changes after a scan, iscan relocates a finding only if its exact lines
+          appear once in the file. Other findings are marked Rescan recommended. AI reviews never send an outdated excerpt.
+        </p>
+        <p className="modelIntro" role="status">
+          <strong>Semgrep:</strong>{' '}
+          {!semgrep ? 'Checking…' : semgrep.available ? `${semgrep.version} at ${semgrep.path}` : semgrep.message}
+        </p>
+        <div className="modelActions">
+          <button className="primary"><Save/>Save review settings</button>
+        </div>
+      </fieldset>}
+      {notice && <p role="status"><CheckCircle2/>{notice}</p>}
+      {error && <p role="alert">{error}</p>}
+    </form>
+  </section>
 }
 
 type BudgetValues = {
@@ -109,7 +251,7 @@ type ProjectBudgetPayload = {
 const BUDGET_FIELDS: {key: keyof BudgetValues, label: string, min: number, max: number}[] = [
   {key: 'max_read_calls', label: 'Max read calls', min: 1, max: 200},
   {key: 'max_steps', label: 'Max model steps', min: 2, max: 250},
-  {key: 'max_input_tokens', label: 'Max input tokens', min: 2000, max: 500000},
+  {key: 'max_input_tokens', label: 'Max input tokens per turn', min: 2000, max: 500000},
   {key: 'max_lines_per_read', label: 'Max lines per read', min: 20, max: 500},
 ]
 
@@ -301,7 +443,7 @@ function ProjectBudgetSettings({globalVersion}: {globalVersion: number}) {
         <div className="connectionDetails">
           <div><strong>Effective budget for {project.name}</strong></div>
           <span>
-            {data.effective.max_read_calls} reads · {data.effective.max_steps} steps · {data.effective.max_input_tokens.toLocaleString()} input tokens · {data.effective.max_lines_per_read} lines/read
+            {data.effective.max_read_calls} reads · {data.effective.max_steps} steps · {data.effective.max_input_tokens.toLocaleString()} input tokens per turn · {data.effective.max_lines_per_read} lines/read
           </span>
         </div>
         <div className="modelActions">

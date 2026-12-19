@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).parent / "review_prompts"
-VERSIONS = ("v1",)
-DEFAULT_VERSION = "v1"
+VERSIONS = ("v1", "v2")
+DEFAULT_VERSION = "v2"
 
 CORRECTION_TEMPLATE = (
     "Your previous assessment failed backend validation ({reason}). "
@@ -20,6 +20,12 @@ BUDGET_FINALIZE_MESSAGE = (
     "Do not call any repository tools. Call submit_assessment now (or return the raw JSON object) "
     "summarizing the layers you already verified, marking any remaining uninspected layers as unread "
     "with their exact missing_target and reason."
+)
+
+ALLOWANCE_RESET_MESSAGE = (
+    "Your read and step allowance was reset. You may make up to {max_read_calls} more read_lines calls "
+    "over up to {max_steps} more turns, including reads that were refused because the allowance ran out. "
+    "Continue tracing, then call submit_assessment."
 )
 
 
@@ -48,6 +54,9 @@ def load_prompt(version: str = DEFAULT_VERSION) -> PromptBundle:
         "correction": CORRECTION_TEMPLATE,
         "budget_finalize": BUDGET_FINALIZE_MESSAGE,
     }
+    # v1's digest predates the allowance reset message and stays stable for recorded evaluation runs.
+    if version != "v1":
+        fingerprint_payload["allowance_reset"] = ALLOWANCE_RESET_MESSAGE
     digest = hashlib.sha256(json.dumps(fingerprint_payload, sort_keys=True).encode("utf-8")).hexdigest()
     return PromptBundle(
         version=version,

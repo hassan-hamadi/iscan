@@ -8,11 +8,15 @@ from . import projects
 
 DEFAULT_MAX_READ_CALLS = 12
 DEFAULT_MAX_STEPS = 16
-DEFAULT_MAX_INPUT_TOKENS = 32_000
+# Limits the estimated input of each model turn, not the sum across turns.
+DEFAULT_MAX_INPUT_TOKENS = 64_000
+# The cumulative-budget factory default, migrated once to the per-turn default.
+LEGACY_DEFAULT_MAX_INPUT_TOKENS = 32_000
 DEFAULT_MAX_LINES_PER_READ = 200
 
 EXTEND_READ_CALLS = 8
 EXTEND_STEPS = 10
+# Under per-turn semantics this raises the per-turn cap.
 EXTEND_INPUT_TOKENS = 32_000
 
 MAX_READ_CALLS_CAP = 200
@@ -24,6 +28,8 @@ ReadCalls = Annotated[int, Field(ge=1, le=MAX_READ_CALLS_CAP)]
 Steps = Annotated[int, Field(ge=2, le=MAX_STEPS_CAP)]
 InputTokens = Annotated[int, Field(ge=2_000, le=MAX_INPUT_TOKENS_CAP)]
 LinesPerRead = Annotated[int, Field(ge=20, le=MAX_LINES_PER_READ_CAP)]
+
+PER_TURN_MIGRATION = "global_budget_per_turn_input_64000"
 
 FIELDS = ("max_read_calls", "max_steps", "max_input_tokens", "max_lines_per_read")
 FACTORY_DEFAULTS = {
@@ -56,7 +62,7 @@ def initialize(db):
             id INTEGER PRIMARY KEY CHECK (id = 1),
             max_read_calls INTEGER NOT NULL DEFAULT 12,
             max_steps INTEGER NOT NULL DEFAULT 16,
-            max_input_tokens INTEGER NOT NULL DEFAULT 32000,
+            max_input_tokens INTEGER NOT NULL DEFAULT 64000,
             max_lines_per_read INTEGER NOT NULL DEFAULT 200
         )
     """)
@@ -69,6 +75,19 @@ def initialize(db):
         DEFAULT_MAX_INPUT_TOKENS,
         DEFAULT_MAX_LINES_PER_READ,
     ))
+    # Runs once per database. The marker keeps a value the user later sets to 32,000 on purpose.
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            name TEXT PRIMARY KEY,
+            applied TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        )
+    """)
+    if db.execute("SELECT 1 FROM schema_migrations WHERE name = ?", (PER_TURN_MIGRATION,)).fetchone() is None:
+        db.execute(
+            "UPDATE global_budgets SET max_input_tokens = ? WHERE id = 1 AND max_input_tokens = ?",
+            (DEFAULT_MAX_INPUT_TOKENS, LEGACY_DEFAULT_MAX_INPUT_TOKENS),
+        )
+        db.execute("INSERT INTO schema_migrations(name) VALUES (?)", (PER_TURN_MIGRATION,))
     db.execute("""
         CREATE TABLE IF NOT EXISTS project_budgets (
             project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,

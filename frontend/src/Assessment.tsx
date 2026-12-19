@@ -1,28 +1,74 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
-  AlertCircle, AlertTriangle, ArrowUpRight, CheckCircle2, Clock3, Code2, Eye, FileSearch,
-  GitBranch, Globe, HelpCircle, Laptop, MinusCircle, Network, PauseCircle, Play, RefreshCw,
-  ShieldCheck, SlidersHorizontal,
+  AlertCircle, AlertTriangle, ArrowUpRight, Ban, CheckCircle2, Clock3, Code2, Eye, FileSearch, Flag,
+  GitBranch, Globe, HelpCircle, Hourglass, Laptop, MessageSquareText, MinusCircle, Network, PauseCircle,
+  Play, RefreshCw, ShieldCheck, SlidersHorizontal,
 } from 'lucide-react'
 import { highlightLines } from './highlight'
 import { useProject } from './projects'
+import { formatRedactions, ReadScopeDetails, type ReadScope, type RedactionCounts } from './readScope'
 import { formatPrice, request } from './api'
 import { useLiveResource } from './live'
 import type { SpendingSummary } from './SpendingSettings'
+import { TranscriptViewer } from './Transcripts'
 import './assessment.css'
 
 export type Outcome = 'matches_policy' | 'conflicts_with_policy' | 'open_question'
-export type ReviewState = 'queued' | 'running' | 'paused' | 'completed' | 'failed'
+export type ReviewState = 'queued' | 'running' | 'waiting' | 'paused' | 'completed' | 'failed' | 'cancelled'
+export type PauseKind = 'spending' | 'budget' | 'rate_limit'
+export type RetryKind = 'rate_limit' | 'server_error' | 'timeout'
+
+export function isActive(state: ReviewState) {
+  return state === 'queued' || state === 'running' || state === 'waiting'
+}
+
+const RETRY_LABELS: Record<RetryKind, string> = {
+  rate_limit: 'rate limited',
+  server_error: 'server error',
+  timeout: 'request timed out',
+}
+
+const PAUSE_LABELS: Record<PauseKind, string> = {
+  spending: 'Paused (spending limit)',
+  budget: 'Paused (allowance reached)',
+  rate_limit: 'Paused (retries used up)',
+}
+
+export function stateLabel(review: {state: ReviewState, cancel_requested: boolean, pause_kind: PauseKind | null}) {
+  switch (review.state) {
+    case 'queued': return 'Queued'
+    case 'running': return review.cancel_requested ? 'Cancelling…' : 'Reviewing…'
+    case 'waiting': return 'Waiting to retry'
+    case 'paused': return review.pause_kind ? PAUSE_LABELS[review.pause_kind] : 'Paused'
+    case 'failed': return 'Failed'
+    case 'cancelled': return 'Cancelled'
+    default: return ''
+  }
+}
+
+export function waitingLabel(review: {retry_kind: RetryKind | null, retry_at: string | null}) {
+  const reason = review.retry_kind ? RETRY_LABELS[review.retry_kind] : 'temporary error'
+  const until = review.retry_at
+    ? new Date(review.retry_at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})
+    : 'soon'
+  return `Waiting to retry (${reason}) until ${until}`
+}
 export type LayerStatus = 'checked' | 'not_applicable' | 'unread'
 export type LayerKey = 'route_middleware' | 'controller_view' | 'policy_permission' | 'model_scope'
 
 export type ReviewSummary = {
   id: number
+  // Set when a group review on another finding covers this one (I6).
+  covered_by_result_id: number | null
   state: ReviewState
   raw_outcome: Outcome | null
   final_outcome: Outcome | null
   budget_exhausted: boolean
   pause_reason: string | null
+  pause_kind: PauseKind | null
+  retry_at: string | null
+  retry_kind: RetryKind | null
+  cancel_requested: boolean
   unread_layers: number
   has_policy_question: boolean
   question_id: number | null
@@ -41,6 +87,7 @@ type BudgetValues = {
   max_lines_per_read: number
 }
 
+type ToolCallCounts = {list_files: number, search_code: number, read_lines: number, total: number}
 type CitationRef = {path: string, start_line: number, end_line: number}
 type LayerTrace = {
   status: LayerStatus
@@ -114,8 +161,11 @@ export type ReviewAttempt = {
   confirmed_policy: string
   budget: BudgetValues
   extended_budget: BudgetValues
+  budget_mode: 'cumulative' | 'per_turn'
   read_calls_used: number
   steps_used: number
+  tool_calls: ToolCallCounts | null
+  stop_reason: string | null
   input_tokens: number | null
   output_tokens: number | null
   elapsed_ms: number | null
@@ -128,6 +178,13 @@ export type ReviewAttempt = {
   budget_exhausted: boolean
   budget_reason: string | null
   pause_reason: string | null
+  pause_kind: PauseKind | null
+  continue_available: boolean
+  retry_at: string | null
+  retry_kind: RetryKind | null
+  cancel_requested: boolean
+  allowance_resets: number
+  has_transcript: boolean
   coverage: CoverageSummary | null
   raw_outcome: Outcome | null
   final_outcome: Outcome | null
@@ -172,17 +229,17 @@ type OutboundPreviewPayload = {
   destination: {provider: string, endpoint: string, model: string, is_local: boolean}
   prompt_version: string
   prompt_digest: string
-  allowed_read_scope: {
+  preview_digest: string
+  allowed_read_scope: ReadScope & {
     checkout_path: string
     checkout_name: string
     revision: string
     revision_source: string
     allowed_tools: string[]
-    blocked_dirs: string[]
-    blocked_patterns: string[]
     skipped_dirs: string[]
     budget: BudgetValues
   }
+  redactions: RedactionCounts
   data_categories: string[]
   initial_files: string[]
   initial_content: Record<string, unknown>
@@ -218,20 +275,32 @@ export function useReviews<T>(resource: string) {
   return useLiveResource<T>('projects/' + project.id + '/' + resource + '/reviews', project.id, 'review-events')
 }
 
-function OutcomeBadge({state, outcome}: {state: ReviewState, outcome: Outcome | null}) {
+function OutcomeBadge({attempt}: {attempt: ReviewAttempt}) {
+  const {state} = attempt
+  const outcome = attempt.final_outcome
   if (state === 'queued' || state === 'running') {
     return <span className="triageBadge">
-      <Clock3 aria-hidden="true"/>{state === 'queued' ? 'Queued' : 'Reviewing…'}
+      <Clock3 aria-hidden="true"/>{stateLabel(attempt)}
+    </span>
+  }
+  if (state === 'waiting') {
+    return <span className="triageBadge open_question">
+      <Hourglass aria-hidden="true"/>{stateLabel(attempt)}
     </span>
   }
   if (state === 'paused') {
     return <span className="triageBadge open_question">
-      <PauseCircle aria-hidden="true"/>Paused (limit)
+      <PauseCircle aria-hidden="true"/>{stateLabel(attempt)}
     </span>
   }
   if (state === 'failed') {
     return <span className="triageBadge conflicts_with_policy">
       <AlertCircle aria-hidden="true"/>Failed
+    </span>
+  }
+  if (state === 'cancelled') {
+    return <span className="triageBadge">
+      <Ban aria-hidden="true"/>Cancelled
     </span>
   }
   if (!outcome) return null
@@ -336,6 +405,7 @@ export function AssessmentPanel({
   const [submitError, setSubmitError] = useState('')
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [preview, setPreview] = useState<{payload: OutboundPreviewPayload, body: Record<string, unknown>} | null>(null)
+  const [transcriptId, setTranscriptId] = useState<number | null>(null)
 
   useEffect(() => {
     if (focus) {
@@ -346,7 +416,7 @@ export function AssessmentPanel({
 
   const attempts = data?.attempts ?? []
   const latest = attempts[0]
-  const active = latest && (latest.state === 'queued' || latest.state === 'running')
+  const active = latest && isActive(latest.state)
   const displayed = (selectedId !== null ? attempts.find(a => a.id === selectedId) : undefined) ?? latest
   const invalidRates = Boolean(inputRate) !== Boolean(outputRate)
     || [inputRate, outputRate].some(rate => Number(rate) < 0 || Number(rate) > 1_000_000)
@@ -380,9 +450,26 @@ export function AssessmentPanel({
     setBusy(true)
     setSubmitError('')
     try {
-      await request(path, 'POST', preview.body, 'Could not start AI review. Check project settings and try again.')
+      await request(
+        path, 'POST', {...preview.body, preview_digest: preview.payload.preview_digest},
+        'Could not start AI review. Check project settings and try again.',
+      )
       setPreview(null)
       setSelectedId(null)
+    } catch (err) {
+      // The approved preview is no longer what would be sent, so close it and ask for a new one.
+      setPreview(null)
+      setSubmitError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function attemptAction(attemptId: number, action: string, data: object | undefined, fallback: string) {
+    setBusy(true)
+    setSubmitError('')
+    try {
+      await request(`${path}/${attemptId}/${action}`, 'POST', data, fallback)
     } catch (err) {
       setSubmitError((err as Error).message)
     } finally {
@@ -390,16 +477,14 @@ export function AssessmentPanel({
     }
   }
 
-  async function resumePaused(attemptId: number) {
-    setBusy(true)
-    setSubmitError('')
-    try {
-      await request(`${path}/${attemptId}/resume`, 'POST', undefined, 'Could not resume paused review.')
-    } catch (err) {
-      setSubmitError((err as Error).message)
-    } finally {
-      setBusy(false)
-    }
+  function resumePaused(attemptId: number, budgetAction?: 'continue' | 'finalize') {
+    return attemptAction(
+      attemptId, 'resume', budgetAction ? {action: budgetAction} : undefined, 'Could not resume paused review.',
+    )
+  }
+
+  function cancelReview(attemptId: number) {
+    return attemptAction(attemptId, 'cancel', undefined, 'Could not cancel the review.')
   }
 
   async function finishUnresolved(attemptId: number) {
@@ -423,8 +508,13 @@ export function AssessmentPanel({
     ? Object.values(displayed.layers).filter(l => l.status === 'unread').length
     : 0
   const showExtend = Boolean(
-    displayed && (displayed.budget_exhausted || unreadCount > 0 || displayed.state === 'failed')
+    displayed && (displayed.budget_exhausted || unreadCount > 0 || displayed.state === 'failed' || displayed.state === 'cancelled')
   )
+  const cancellable = displayed && (isActive(displayed.state) || displayed.state === 'paused') && !displayed.cancel_requested
+  const cancelButton = displayed && cancellable && <button type="button" className="secondary" disabled={busy}
+    onClick={() => cancelReview(displayed.id)}>
+    <Ban aria-hidden="true"/>Cancel review
+  </button>
   const producedAssumptionLinks = (displayed?.knowledge_links ?? []).filter(
     lnk => lnk.entry_type === 'assumption' && lnk.relation === 'produced_assumption' && !lnk.source_removed && lnk.entry_id !== null,
   )
@@ -433,7 +523,7 @@ export function AssessmentPanel({
     <div className="assessmentHeader">
       <div className="assessmentTitle">
         <h4><ShieldCheck aria-hidden="true"/>AI Assessment</h4>
-        {latest && <OutcomeBadge state={latest.state} outcome={latest.final_outcome}/>}
+        {latest && <OutcomeBadge attempt={latest}/>}
         {latest?.needs_recheck && <span className="recheckBadge"><AlertTriangle aria-hidden="true"/>Needs recheck</span>}
       </div>
       {attempts.length > 0 && <small>{attempts.length} {attempts.length === 1 ? 'attempt' : 'attempts'}</small>}
@@ -497,7 +587,7 @@ export function AssessmentPanel({
         {invalidRates && <p role="alert">Enter both rates between 0 and 1,000,000 or clear both fields.</p>}
         <small className="budgetSummary">
           <span>
-            Budget: {data.budget.max_read_calls} reads · {data.budget.max_steps} steps · {data.budget.max_input_tokens.toLocaleString()} input tokens · {data.budget.max_lines_per_read} lines/read
+            Budget: {data.budget.max_read_calls} reads · {data.budget.max_steps} steps · {data.budget.max_input_tokens.toLocaleString()} input tokens per turn · {data.budget.max_lines_per_read} lines/read
             {' · '}Spend today: ${data.spending.usage.day_total_usd.toFixed(4)} / ${data.spending.limits.per_day_usd.toFixed(2)}
           </span>
           <a className="link" href={link('settings')}>Adjust in Settings</a>
@@ -505,7 +595,7 @@ export function AssessmentPanel({
         {submitError && <p role="alert">{submitError}</p>}
         {!preview && <div className="assessmentActions">
           <button className="primary" disabled={invalidRates || !data.readiness.ready || !!active || busy}>
-            <Eye aria-hidden="true"/>{active ? (latest.state === 'queued' ? 'Queued…' : 'Reviewing…') : 'Preview & run AI review'}
+            <Eye aria-hidden="true"/>{active ? stateLabel(latest) : 'Preview & run AI review'}
           </button>
           {displayed && !active && displayed.state !== 'paused' && <button type="button" className="secondary"
             disabled={invalidRates || !data.readiness.ready || busy}
@@ -535,11 +625,10 @@ export function AssessmentPanel({
         <span>
           <strong>Allowed read scope:</strong> {preview.payload.allowed_read_scope.checkout_name}
           {preview.payload.allowed_read_scope.revision ? ` (${preview.payload.allowed_read_scope.revision})` : ''} ·
-          up to {preview.payload.allowed_read_scope.budget.max_read_calls} reads, {preview.payload.allowed_read_scope.budget.max_steps} steps, {preview.payload.allowed_read_scope.budget.max_lines_per_read} lines/read
+          up to {preview.payload.allowed_read_scope.budget.max_read_calls} reads, {preview.payload.allowed_read_scope.budget.max_steps} steps, {preview.payload.allowed_read_scope.budget.max_input_tokens.toLocaleString()} input tokens per turn, {preview.payload.allowed_read_scope.budget.max_lines_per_read} lines/read
         </span>
-        <span>
-          <strong>Blocked exclusions:</strong> {preview.payload.allowed_read_scope.blocked_dirs.join(', ')}, {preview.payload.allowed_read_scope.blocked_patterns.join(', ')}
-        </span>
+        <ReadScopeDetails scope={preview.payload.allowed_read_scope}/>
+        <span><strong>Redacted before sending:</strong> {formatRedactions(preview.payload.redactions)}</span>
         <span>
           <strong>Data categories:</strong> {preview.payload.data_categories.map(c => c.replaceAll('_', ' ')).join(', ')}
         </span>
@@ -574,10 +663,58 @@ export function AssessmentPanel({
     {displayed && <div className="attemptCard">
       <div className="assessmentHeader">
         <strong>Attempt #{displayed.id}{displayed.parent_attempt_id ? ` (extended from #${displayed.parent_attempt_id})` : ''}</strong>
-        <OutcomeBadge state={displayed.state} outcome={displayed.final_outcome}/>
+        <OutcomeBadge attempt={displayed}/>
       </div>
 
-      {displayed.state === 'paused' && <div className="pausedBanner" role="status">
+      {(displayed.state === 'queued' || displayed.state === 'running') && <div className="assessmentActions flushTop">
+        {displayed.cancel_requested
+          ? <small role="status">
+            Cancelling. The model call in progress will finish and is billed, then the review stops and keeps its progress.
+          </small>
+          : cancelButton}
+      </div>}
+
+      {displayed.state === 'waiting' && <div className="pausedBanner" role="status">
+        <strong><Hourglass aria-hidden="true"/>{waitingLabel(displayed)}</strong>
+        <p>{displayed.pause_reason}</p>
+        <small>The review retries on its own and keeps its progress. It does not hold a review slot while it waits.</small>
+        <div className="assessmentActions flushTop">{cancelButton}</div>
+      </div>}
+
+      {displayed.state === 'paused' && displayed.pause_kind === 'budget' && <div className="pausedBanner" role="status">
+        <strong><PauseCircle aria-hidden="true"/>Paused at the review allowance (progress preserved)</strong>
+        <p>{displayed.pause_reason}</p>
+        <small>
+          Progress so far: {displayed.read_calls_used} reads · {displayed.steps_used} turns · ${displayed.reconciled_usd.toFixed(4)} reconciled.
+        </small>
+        {!displayed.continue_available && <small>
+          Continue is unavailable because the conversation reached the input token cap. Resetting the allowance cannot make it smaller.
+        </small>}
+        <div className="assessmentActions flushTop">
+          {displayed.continue_available && <button type="button" className="primary" disabled={busy}
+            onClick={() => resumePaused(displayed.id, 'continue')}>
+            <Play aria-hidden="true"/>Continue tracing
+          </button>}
+          <button type="button" className={displayed.continue_available ? 'secondary' : 'primary'} disabled={busy}
+            onClick={() => resumePaused(displayed.id, 'finalize')}>
+            <Flag aria-hidden="true"/>Finalize now
+          </button>
+          {cancelButton}
+        </div>
+      </div>}
+
+      {displayed.state === 'paused' && displayed.pause_kind === 'rate_limit' && <div className="pausedBanner" role="status">
+        <strong><PauseCircle aria-hidden="true"/>Paused after automatic retries (progress preserved)</strong>
+        <p>{displayed.pause_reason}</p>
+        <div className="assessmentActions flushTop">
+          <button type="button" className="primary" disabled={busy} onClick={() => resumePaused(displayed.id)}>
+            <Play aria-hidden="true"/>Resume review
+          </button>
+          {cancelButton}
+        </div>
+      </div>}
+
+      {displayed.state === 'paused' && (displayed.pause_kind === 'spending' || !displayed.pause_kind) && <div className="pausedBanner" role="status">
         <strong><PauseCircle aria-hidden="true"/>Paused at spending limit (progress preserved)</strong>
         <p>{displayed.pause_reason}</p>
         <small>
@@ -591,6 +728,7 @@ export function AssessmentPanel({
           <button type="button" className="secondary" disabled={busy} onClick={() => finishUnresolved(displayed.id)}>
             Finish with unresolved items
           </button>
+          {cancelButton}
         </div>
       </div>}
 
@@ -607,6 +745,10 @@ export function AssessmentPanel({
       </div>}
 
       {displayed.error && <p role="alert">{displayed.error}</p>}
+      {displayed.state === 'failed' && displayed.stop_reason && <small>
+        Last model stop reason: <code>{displayed.stop_reason}</code>
+        {(displayed.stop_reason === 'length' || displayed.stop_reason === 'max_tokens') && ' (the reply hit the output token limit)'}
+      </small>}
       {displayed.summary && <p className="attemptSummary">{displayed.summary}</p>}
 
       {displayed.gatekeeper_notes.length > 0 && <div className="gatekeeperBanner">
@@ -671,7 +813,18 @@ export function AssessmentPanel({
         <span>{displayed.provider} · {displayed.model}</span>
         <span>Prompt {displayed.prompt_version} ({displayed.prompt_digest.slice(0, 8)})</span>
         {displayed.revision && <span><GitBranch aria-hidden="true"/>{displayed.revision} ({displayed.revision_source})</span>}
-        <span>Reads {displayed.read_calls_used}/{displayed.budget.max_read_calls} · Steps {displayed.steps_used}/{displayed.budget.max_steps}</span>
+        <span>
+          Reads {displayed.read_calls_used}/{displayed.budget.max_read_calls} · Turns {displayed.steps_used}/{displayed.budget.max_steps}
+          {displayed.allowance_resets > 0 && ` · allowance reset ${displayed.allowance_resets} ${displayed.allowance_resets === 1 ? 'time' : 'times'}`}
+        </span>
+        {displayed.tool_calls && <span>
+          Tool calls {displayed.tool_calls.total} (list {displayed.tool_calls.list_files}, search {displayed.tool_calls.search_code}, read {displayed.tool_calls.read_lines})
+        </span>}
+        <span>
+          {displayed.budget_mode === 'per_turn'
+            ? `Input cap ${displayed.budget.max_input_tokens.toLocaleString()} tokens per turn`
+            : `Input cap ${displayed.budget.max_input_tokens.toLocaleString()} tokens in total (older attempt)`}
+        </span>
         {displayed.input_tokens !== null || displayed.output_tokens !== null
           ? <span>{displayed.input_tokens ?? '?'} in · {displayed.output_tokens ?? '?'} out tokens</span>
           : <span>Tokens unavailable</span>}
@@ -682,6 +835,14 @@ export function AssessmentPanel({
           <span>Skipped dirs: {displayed.coverage.skipped_dirs.join(', ')}</span>
         )}
       </div>
+
+      {displayed.has_transcript && <div>
+        <button type="button" className="link" aria-expanded={transcriptId === displayed.id}
+          onClick={() => setTranscriptId(transcriptId === displayed.id ? null : displayed.id)}>
+          <MessageSquareText aria-hidden="true"/>{transcriptId === displayed.id ? 'Hide transcript' : 'View transcript'}
+        </button>
+        {transcriptId === displayed.id && <TranscriptViewer attemptId={displayed.id}/>}
+      </div>}
 
       {displayed.read_ledger.length > 0 && <details>
         <summary>Read ledger ({displayed.read_ledger.length} entries)</summary>
@@ -708,7 +869,7 @@ export function AssessmentPanel({
               <strong>Attempt #{item.id}</strong> · {item.provider} / {item.model} · {new Date(item.queued).toLocaleString()}
               {item.needs_recheck && ' · Needs recheck'}
             </span>
-            <OutcomeBadge state={item.state} outcome={item.final_outcome}/>
+            <OutcomeBadge attempt={item}/>
           </button>)}
         </div>
       </details>}

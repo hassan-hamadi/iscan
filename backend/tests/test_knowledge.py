@@ -81,7 +81,7 @@ def _setup_two_billing_findings(client, tmp_path: Path):
     return repo, report_id, [results[0]["id"], results[1]["id"]]
 
 
-def test_shared_question_unblocks_multiple_items_edit_and_delete_scrubbing(client, tmp_path, mock_http, wait_attempt):
+def test_shared_question_unblocks_multiple_items_edit_and_delete_scrubbing(client, tmp_path, mock_http, wait_attempt, start_review):
     _, report_id, (r1, r2) = _setup_two_billing_findings(client, tmp_path)
 
     # Scripted model reads urls.py once, then submits assessment; if confirmed_policies exist in project_knowledge,
@@ -134,9 +134,9 @@ def test_shared_question_unblocks_multiple_items_edit_and_delete_scrubbing(clien
     mock_http(respond)
 
     # 1. Run AI review on BOTH billing findings with empty knowledge store.
-    a1_id = client.post(f"/api/projects/1/results/{r1}/reviews", json={}).json()["id"]
+    a1_id = start_review(client, 1, r1).json()["id"]
     a1 = wait_attempt(client, 1, r1, a1_id)
-    a2_id = client.post(f"/api/projects/1/results/{r2}/reviews", json={}).json()["id"]
+    a2_id = start_review(client, 1, r2).json()["id"]
     a2 = wait_attempt(client, 1, r2, a2_id)
     assert a1["final_outcome"] == "open_question"
     assert a2["final_outcome"] == "open_question"
@@ -189,7 +189,22 @@ def test_shared_question_unblocks_multiple_items_edit_and_delete_scrubbing(clien
     assert client.get("/api/projects/1/privacy/audit").json()["totals"]["transmissions"] == audit_before
 
     # Recheck BOTH affected items via the Question recheck endpoint -> both resolve to conflicts_with_policy!
-    recheck = client.post(f"/api/projects/1/questions/{q['id']}/recheck")
+    # Recheck confirms each item against its own preview digest. Stale digests and unrelated results are skipped.
+    assert all(len(item["preview_digest"]) == 64 for item in rp["items"])
+    assert client.post(f"/api/projects/1/questions/{q['id']}/recheck").status_code == 422
+    stale = client.post(f"/api/projects/1/questions/{q['id']}/recheck", json={"items": [
+        {"result_id": r1, "preview_digest": "0" * 64},
+        {"result_id": 999, "preview_digest": rp["items"][0]["preview_digest"]},
+    ]})
+    assert stale.status_code == 202
+    assert stale.json()["queued"] == []
+    assert stale.json()["skipped"] == [
+        {"result_id": r1, "reason": "The review content changed since the preview. Preview again."},
+        {"result_id": 999, "reason": "This result is not affected by the question."},
+    ]
+    recheck = client.post(f"/api/projects/1/questions/{q['id']}/recheck", json={
+        "items": [{"result_id": item["result_id"], "preview_digest": item["preview_digest"]} for item in rp["items"]],
+    })
     assert recheck.status_code == 202
     by_result = {item["result_id"]: item["attempt_id"] for item in recheck.json()["queued"]}
     assert set(by_result) == {r1, r2}
@@ -240,6 +255,16 @@ def test_shared_question_unblocks_multiple_items_edit_and_delete_scrubbing(clien
     assert client.get(f"/api/projects/1/knowledge/{policy_id}").status_code == 404
     assert client.get("/api/projects/1/knowledge", params={"q": edited_phrase}).json()["entries"] == []
     assert client.get("/api/projects/1/knowledge", params={"q": secret_policy_phrase}).json()["entries"] == []
+
+    # The approved payload snapshot quoted the policy, so deletion scrubs it there too.
+    with closing(app.connect()) as db:
+        payloads = [row[0] for row in db.execute(
+            "SELECT approved_payload_json FROM review_attempts WHERE approved_payload_json IS NOT NULL"
+        )]
+    assert len(payloads) == 4
+    assert any("[Source removed]" in payload for payload in payloads)
+    assert not any(secret_policy_phrase in payload or edited_phrase in payload for payload in payloads)
+    assert all(json.loads(payload)["confirmed_policies"] == [] for payload in payloads)
 
     after_delete = client.get(f"/api/projects/1/results/{r1}/reviews").json()["attempts"][0]
     assert after_delete["needs_recheck"] is True
@@ -343,3 +368,29 @@ def test_policy_scope_matching_is_exact_or_path_prefix(client):
         context = knowledge.assemble_context(db, 1, result["id"], result, "", write_cache=False)
     assert sorted(p["title"] for p in context["confirmed_policies"]) == ["blank", "directory", "exact", "file", "star"]
 
+
+
+def test_delete_scrubs_escaped_text_from_paused_checkpoint_messages(client):
+    body = 'Only "owners" may read invoices.\nAdmins may read all.'
+    entry = client.post("/api/projects/1/knowledge", json={
+        "entry_type": "access_policy", "title": "Invoices", "body": body, "scope": "billing",
+    }).json()
+    item = dict(rule="r", path="a.py", start=1, end=1, message="m", severity="INFO", source=None, unavailable="x")
+    report_id = client.post("/api/reports", json=dict(name="n", checkout="", revision="", errors=0, results=[item])).json()["id"]
+    result_id = client.get(f"/api/reports/{report_id}").json()["results"][0]["id"]
+    # Model messages carry the first turn as a JSON string, so the policy text appears escaped inside it.
+    checkpoint = {"messages": [{"role": "user", "content": json.dumps({"policy": body})}]}
+    assert json.dumps(body)[1:-1] in checkpoint["messages"][0]["content"]
+    with closing(app.connect()) as db, db:
+        attempt_id = db.execute("""
+            INSERT INTO review_attempts(result_id, state, provider, model, prompt_version, prompt_digest, checkout_path,
+                                        max_read_calls, max_steps, max_input_tokens, max_lines_per_read, checkpoint_json,
+                                        pause_kind)
+            VALUES (?, 'paused', 'Ollama', 'm', 'v2', 'd', '/repo', 1, 2, 3, 4, ?, 'spending')
+        """, (result_id, json.dumps(checkpoint))).lastrowid
+
+    assert client.delete(f"/api/projects/1/knowledge/{entry['id']}").status_code == 204
+    with closing(app.connect()) as db:
+        saved = db.execute("SELECT checkpoint_json FROM review_attempts WHERE id = ?", (attempt_id,)).fetchone()[0]
+    content = json.loads(saved)["messages"][0]["content"]
+    assert "owners" not in content and "Admins may read all" not in content and "[Source removed]" in content

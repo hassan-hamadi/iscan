@@ -11,9 +11,11 @@ import {
 } from './reports'
 import { ConnectionHistory } from './ConnectionHistory'
 import { PrivacyAudit } from './PrivacyAudit'
+import { TranscriptHistory } from './Transcripts'
 import { EvidenceHistory, EvidencePanel, useEvidence, type Counts } from './Evidence'
 import { AssessmentPanel, useReviews, type ReviewSummary } from './Assessment'
 import { Workflow } from './Workflow'
+import { BatchReviewBar, ScanPanel, StaleBanner } from './Scans'
 import { useProject } from './projects'
 import './reports.css'
 
@@ -120,6 +122,7 @@ function useArchive<T>(resource: string) {
   const path = '/api/' + archivePath(project.id, resource)
   const [data, setData] = useState<T>()
   const [error, setError] = useState('')
+  const [tick, setTick] = useState(0)
   useEffect(() => {
     const request = new AbortController()
     fetch(path, {signal: request.signal, cache: 'no-store'})
@@ -135,8 +138,8 @@ function useArchive<T>(resource: string) {
         }
       })
     return () => request.abort()
-  }, [path])
-  return {data, error, setData}
+  }, [path, tick])
+  return {data, error, setData, reload: () => setTick(t => t + 1)}
 }
 
 function resultCount(count: number) {
@@ -215,6 +218,7 @@ export function ReportHistory({onDeleted}: {onDeleted?: (id: number) => void}) {
     <EvidenceHistory/>
     <ConnectionHistory/>
     <PrivacyAudit/>
+    <TranscriptHistory/>
   </main>
 }
 
@@ -248,7 +252,7 @@ export function ReportPage({id, detail = false, resultId, legacyLink, focusSecti
   id: string, detail?: boolean, resultId?: number, legacyLink?: boolean, focusSection?: 'evidence' | 'assessment'
 }) {
   const {link} = useProject()
-  const {data, error, setData} = useArchive<Report>('reports/' + id)
+  const {data, error, setData, reload} = useArchive<Report>('reports/' + id)
   const [query, setQuery] = useState('')
   const [surface, setSurface] = useState('')
   const [severity, setSeverity] = useState('')
@@ -349,6 +353,7 @@ export function ReportPage({id, detail = false, resultId, legacyLink, focusSecti
         <X/>Clear
       </button>}
     </div>}
+    {data.count > 0 && <StaleBanner reportId={data.id} onRefreshed={reload}/>}
     {!detail && <div className="workflowTitle"><h2>Review workflows</h2>
       <small>{hasFilters ? `Showing ${filtered.length} of ${resultCount(data.count)}` : resultCount(data.count)}</small>
     </div>}
@@ -374,6 +379,12 @@ function Workflows({reportId, groups, onClear}: {reportId: number, groups: Resul
   const {link} = useProject()
   const {data, error, offline} = useEvidence<Record<number, Counts>>('reports/' + reportId)
   const {data: reviewsData, error: reviewsError, offline: reviewsOffline} = useReviews<Record<number, ReviewSummary>>('reports/' + reportId)
+  const [selected, setSelected] = useState<number[]>([])
+  const visibleIds = groups.flatMap(group => group.entries.map(item => item.id))
+
+  function toggle(id: number) {
+    setSelected(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])
+  }
   if (!groups.some(group => group.entries.length)) {
     return <section className="emptyReports">
       <Search/>
@@ -385,6 +396,8 @@ function Workflows({reportId, groups, onClear}: {reportId: number, groups: Resul
   return <>
     {(error || reviewsError) && <p role="alert">{error || reviewsError}</p>}
     {(offline || reviewsOffline) && <p>Live updates disconnected. Refreshing every five seconds.</p>}
+    <BatchReviewBar selected={selected.filter(id => visibleIds.includes(id))} visibleIds={visibleIds}
+      onDone={() => setSelected([])}/>
     {groups.map(group => <div key={group.label || 'all'} className="workflowGroup">
       {group.label && <div className="groupHeading">
         <strong>{group.label}</strong>
@@ -393,8 +406,18 @@ function Workflows({reportId, groups, onClear}: {reportId: number, groups: Resul
       {group.entries.map(item =>
         <section key={item.id} className="workflow">
           <div className="panelTitle">
-            <h3>{item.rule}</h3>
+            <label className="selectResult">
+              <input type="checkbox" checked={selected.includes(item.id)} onChange={() => toggle(item.id)}
+                aria-label={'Select ' + item.rule + ' at ' + item.path + ':' + item.start}/>
+              <h3>{item.rule}</h3>
+            </label>
             <div className="workflowMeta">
+              {item.group && <span className="badge" title={item.group.primary_result_id === item.id
+                ? 'Reviewing this finding covers the whole group.'
+                : 'Covered when the group handler is reviewed.'}>
+                {item.group.primary_result_id === item.id ? 'Group handler' : 'Group'}: {item.group.label} ({item.group.size})
+              </span>}
+              {item.stale_state === 'rescan_recommended' && <span className="badge warn">Rescan recommended</span>}
               <TriageBadge triage={item.triage}/>
               <small>
                 {item.metadata?.stack && item.metadata.stack + ' · '}
@@ -650,6 +673,7 @@ function ResultView({
 export function Library({onDeleted}: {onDeleted?: (id: number) => void}) {
   return <main className="reports">
     <div className="heading"><h1>Manual reports</h1></div>
+    <ScanPanel/>
     <div className="library"><ImportForm/><SavedList onDeleted={onDeleted}/></div>
   </main>
 }

@@ -254,3 +254,20 @@ a.link:hover { color: var(--text) }
 @media (max-width: 560px) {
   .reports .heading .secondary { margin: 0 }
 }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid var(--stroke);
+  border-radius: 999px;
+  font: 550 11.5px 'Inter Variable', sans-serif;
+  color: var(--body);
+}
+.badge.warn { color: var(--amber); border-color: rgba(255, 192, 101, 0.45); background: rgba(255, 192, 101, 0.1) }
+.selectResult { display: flex; align-items: center; gap: 10px; min-width: 0; margin: 0 }
+.selectResult input[type=checkbox] { width: auto; margin: 0; flex: none }
+.batchBar { margin: 0 0 16px }
+.batchBar .modelActions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
+.scanList { margin: 12px 0 0; padding-left: 18px; color: var(--body); font-size: 13px; line-height: 1.7 }
+.scanList a { display: inline-flex; align-items: center; gap: 4px }
+.scanList svg { width: 13px; height: 13px }

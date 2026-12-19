@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 from typing import Any
 
 from backend import connections, llm, review_prompts, reviews
@@ -78,6 +79,31 @@ def grade_case(case: dict[str, Any], row: dict[str, Any]) -> list[str]:
     return errors
 
 
+def _failure_row(case: dict[str, Any], partial: dict[str, Any], message: str) -> dict[str, Any]:
+    return {
+        "case_id": case["id"],
+        "stack": case["stack"],
+        "raw_outcome": None,
+        "final_outcome": None,
+        "summary": None,
+        "layers": None,
+        "policy_question": None,
+        "assumptions": [],
+        "gatekeeper_notes": [],
+        "evidence_refs": [],
+        "read_calls_used": partial["read_calls_used"],
+        "steps_used": partial["steps_used"],
+        "input_tokens": partial["input_tokens"],
+        "output_tokens": partial["output_tokens"],
+        "elapsed_ms": partial["elapsed_ms"],
+        "budget_exhausted": partial["budget_exhausted"],
+        "budget_reason": partial["budget_reason"],
+        "stop_reason": partial["stop_reason"],
+        "stop_reasons": partial["stop_reasons"],
+        "error": message,
+    }
+
+
 def evaluate_case(
     case: dict[str, Any],
     *,
@@ -88,6 +114,7 @@ def evaluate_case(
     version: str = review_prompts.DEFAULT_VERSION,
     temperature: float | None = None,
     call_model=llm.chat_with_tools,
+    sleep=time.sleep,
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as tmp:
         repo = _materialize_repo(Path(tmp), case["files"])
@@ -98,21 +125,31 @@ def evaluate_case(
             "source_start": src_start,
             "source_end": src_end,
         }
+        checkpoint = None
         try:
-            output = reviews.execute_review(
-                root=repo,
-                finding=finding,
-                report_revision="eval",
-                confirmed_policy=case.get("confirmed_policy", ""),
-                budget=case["budget"],
-                provider=provider,
-                base_url=base_url,
-                api_key=api_key,
-                model=model,
-                prompt_version=version,
-                temperature=temperature,
-                call_model=call_model,
-            )
+            # Rate limits and server errors wait and resume from the checkpoint taken before the failed
+            # turn, with the app's retry caps. Once the retries are used up the review pauses instead.
+            while True:
+                try:
+                    output = reviews.execute_review(
+                        root=repo,
+                        finding=finding,
+                        report_revision="eval",
+                        confirmed_policy=case.get("confirmed_policy", ""),
+                        budget=case["budget"],
+                        provider=provider,
+                        base_url=base_url,
+                        api_key=api_key,
+                        model=model,
+                        prompt_version=version,
+                        temperature=temperature,
+                        checkpoint=checkpoint,
+                        call_model=call_model,
+                    )
+                    break
+                except reviews.ReviewRetryScheduled as retry:
+                    sleep(retry.delay_seconds)
+                    checkpoint = retry.checkpoint
             gk = output.gatekeeper
             row = {
                 "case_id": case["id"],
@@ -132,29 +169,14 @@ def evaluate_case(
                 "elapsed_ms": output.elapsed_ms,
                 "budget_exhausted": output.budget_exhausted,
                 "budget_reason": output.budget_reason,
+                "stop_reason": output.stop_reason,
+                "stop_reasons": output.stop_reasons,
                 "error": None,
             }
         except reviews.ReviewExecutionFailure as exc:
-            row = {
-                "case_id": case["id"],
-                "stack": case["stack"],
-                "raw_outcome": None,
-                "final_outcome": None,
-                "summary": None,
-                "layers": None,
-                "policy_question": None,
-                "assumptions": [],
-                "gatekeeper_notes": [],
-                "evidence_refs": [],
-                "read_calls_used": exc.partial["read_calls_used"],
-                "steps_used": exc.partial["steps_used"],
-                "input_tokens": exc.partial["input_tokens"],
-                "output_tokens": exc.partial["output_tokens"],
-                "elapsed_ms": exc.partial["elapsed_ms"],
-                "budget_exhausted": exc.partial["budget_exhausted"],
-                "budget_reason": exc.partial["budget_reason"],
-                "error": exc.message,
-            }
+            row = _failure_row(case, exc.partial, exc.message)
+        except reviews.ReviewPaused as exc:
+            row = _failure_row(case, exc.partial, exc.reason)
     row["errors"] = grade_case(case, row)
     return row
 

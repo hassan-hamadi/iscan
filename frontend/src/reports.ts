@@ -43,6 +43,8 @@ export interface ResultTriage {
 export interface SavedResult extends Result {
   id: number
   triage?: ResultTriage | null
+  stale_state?: 'rescan_recommended'
+  group?: {id: number, label: string, primary_result_id: number, size: number}
 }
 
 export interface Summary {
@@ -53,6 +55,7 @@ export interface Summary {
   revision: string
   errors: number
   count: number
+  scanned_commit?: string | null
 }
 
 export interface Report extends Summary {

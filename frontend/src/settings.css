@@ -150,3 +150,23 @@
   .auditRow { padding: 14px 16px }
   .auditRowTop time { margin-left: 0 }
 }
+.auditNote { color: var(--amber) }
+.importForm .ignoreRules { margin-bottom: 22px }
+.ignoreRules textarea {
+  display: block;
+  width: 100%;
+  margin-top: 9px;
+  padding: 12px;
+  border: 1px solid #404442;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 13px 'Inter Variable', sans-serif;
+  resize: vertical;
+}
+.importForm .ignoreChoices { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0 }
+.ignoreChoices legend { font-size: 13px; color: var(--body); margin-bottom: 10px }
+.importForm .ignoreChoices label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 12px }
+.importForm .ignoreChoices input[type=checkbox] { display: inline-block; width: auto; margin: 0; padding: 0 }
+.importForm .checkboxLabel { display: flex; flex-direction: row; align-items: center; gap: 8px }
+.importForm .checkboxLabel input[type=checkbox] { display: inline-block; width: auto; margin: 0; padding: 0 }

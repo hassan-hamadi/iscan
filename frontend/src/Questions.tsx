@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  AlertTriangle, ArrowUpRight, CheckCircle2, Code2, Eye, GitBranch, Globe, HelpCircle,
-  Laptop, MessageCircleQuestion, Network, Play, ShieldCheck,
+  ArrowUpRight, CheckCircle2, Code2, Eye, GitBranch, HelpCircle, MessageCircleQuestion, Network, ShieldCheck,
 } from 'lucide-react'
 import { request } from './api'
 import { useProjectStream } from './live'
 import { useProject } from './projects'
-import type { SpendingSummary } from './SpendingSettings'
+import { MultiPreview, type MultiPreviewPayload } from './MultiPreview'
 import './assessment.css'
 import './questions.css'
 
@@ -52,35 +51,7 @@ type RecheckResponse = {
   skipped: {result_id: number, reason: string}[]
 }
 
-type RecheckPreviewPayload = {
-  destination: {provider: string, endpoint: string, model: string, is_local: boolean}
-  allowed_read_scope: {
-    checkout_name: string
-    revision: string
-    blocked_dirs: string[]
-    blocked_patterns: string[]
-    budget: {
-      max_read_calls: number
-      max_steps: number
-      max_input_tokens: number
-      max_lines_per_read: number
-    }
-  }
-  spending: SpendingSummary
-  data_categories: string[]
-  initial_files: string[]
-  total_estimated_initial_input_tokens: number
-  total_estimated_first_turn_usd: number | null
-  items: {
-    result_id: number
-    report_id: number
-    rule: string
-    path: string
-    start: number
-    initial_content: Record<string, unknown>
-  }[]
-  skipped: {result_id: number, reason: string}[]
-}
+type RecheckPreviewPayload = MultiPreviewPayload
 
 function QuestionCard({
   item, focused, onUpdated,
@@ -154,6 +125,7 @@ function QuestionCard({
   }
 
   async function confirmRecheck() {
+    if (!recheckPreview) return
     setBusy(true)
     setError('')
     setStatusMsg('')
@@ -161,6 +133,7 @@ function QuestionCard({
       const res = await request<RecheckResponse>(
         `projects/${project.id}/questions/${item.id}/recheck`,
         'POST',
+        {items: recheckPreview.items.map(it => ({result_id: it.result_id, preview_digest: it.preview_digest}))},
       )
       setRecheckPreview(null)
       if (res.queued.length && !res.skipped.length) {
@@ -253,64 +226,8 @@ function QuestionCard({
             <Eye/>Preview &amp; recheck affected items ({item.affected_results.length})
           </button>}
         </div>
-        {recheckPreview && <div className="outboundPreview" role="region" aria-label="Outbound recheck preview">
-          <h5>
-            {recheckPreview.destination.is_local ? <Laptop aria-hidden="true"/> : <Globe aria-hidden="true"/>}
-            Outbound preview before rechecking {recheckPreview.items.length} {recheckPreview.items.length === 1 ? 'item' : 'items'}
-          </h5>
-          <div className="previewGrid">
-            <span>
-              <strong>Destination:</strong> {recheckPreview.destination.provider} · {recheckPreview.destination.model}{' '}
-              ({recheckPreview.destination.is_local ? 'Local loopback' : 'External hosted provider'})
-            </span>
-            <code>{recheckPreview.destination.endpoint}</code>
-            <span>
-              <strong>Allowed read scope:</strong> {recheckPreview.allowed_read_scope.checkout_name}
-              {recheckPreview.allowed_read_scope.revision ? ` (${recheckPreview.allowed_read_scope.revision})` : ''} ·
-              up to {recheckPreview.allowed_read_scope.budget.max_read_calls} reads, {recheckPreview.allowed_read_scope.budget.max_steps} steps, {recheckPreview.allowed_read_scope.budget.max_lines_per_read} lines/read per item
-            </span>
-            <span>
-              <strong>Blocked exclusions:</strong> {recheckPreview.allowed_read_scope.blocked_dirs.join(', ')}, {recheckPreview.allowed_read_scope.blocked_patterns.join(', ')}
-            </span>
-            <span>
-              <strong>Data categories:</strong> {recheckPreview.data_categories.map(c => c.replaceAll('_', ' ')).join(', ')}
-            </span>
-            {recheckPreview.initial_files.length > 0 && (
-              <span><strong>Initial file excerpts:</strong> {recheckPreview.initial_files.join(', ')}</span>
-            )}
-            <span>
-              <strong>Estimated first-turn cost ({recheckPreview.items.length} {recheckPreview.items.length === 1 ? 'item' : 'items'}):</strong>{' '}
-              {recheckPreview.total_estimated_first_turn_usd !== null
-                ? `$${recheckPreview.total_estimated_first_turn_usd.toFixed(6)} (~${recheckPreview.total_estimated_initial_input_tokens} input tokens)`
-                : `Cost unavailable (~${recheckPreview.total_estimated_initial_input_tokens} input tokens; set model pricing in Settings to enforce USD caps)`}
-            </span>
-            {recheckPreview.skipped.length > 0 && (
-              <span><strong>Skipped ({recheckPreview.skipped.length}):</strong> {recheckPreview.skipped[0].reason}</span>
-            )}
-          </div>
-          {recheckPreview.spending.warnings.length > 0 && <div className="spendWarningBox compactBottom">
-            <strong><AlertTriangle aria-hidden="true"/>Active spending warning</strong>
-            <ul>
-              {recheckPreview.spending.warnings.map((w, i) => <li key={i}>{w}</li>)}
-            </ul>
-          </div>}
-          <details>
-            <summary>Inspect initial outgoing content ({recheckPreview.items.length} items JSON)</summary>
-            <pre>{JSON.stringify(recheckPreview.items.map(it => ({
-              result_id: it.result_id,
-              rule: it.rule,
-              path: it.path,
-              start: it.start,
-              initial_content: it.initial_content,
-            })), null, 2)}</pre>
-          </details>
-          <div className="assessmentActions compactTop">
-            <button type="button" className="primary" disabled={busy} onClick={confirmRecheck}>
-              <Play aria-hidden="true"/>Confirm and recheck {recheckPreview.items.length} {recheckPreview.items.length === 1 ? 'item' : 'items'}
-            </button>
-            <button type="button" className="link" disabled={busy} onClick={() => setRecheckPreview(null)}>Cancel</button>
-          </div>
-        </div>}
+        {recheckPreview && <MultiPreview preview={recheckPreview} busy={busy} verb="recheck"
+          onConfirm={confirmRecheck} onCancel={() => setRecheckPreview(null)}/>}
       </div>}
     </div>
   </section>

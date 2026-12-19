@@ -38,3 +38,16 @@ def wait_attempt():
         pytest.fail("Review attempt did not reach terminal or paused state in time")
 
     return wait
+
+
+@pytest.fixture
+def start_review():
+    """Preview a review, then confirm it with the preview digest, like the UI does."""
+    def start(client, project_id, result_id, body=None):
+        body = dict(body or {})
+        base = f"/api/projects/{project_id}/results/{result_id}/reviews"
+        preview = client.post(base + "/preview", json=body)
+        assert preview.status_code == 200, preview.text
+        return client.post(base, json={**body, "preview_digest": preview.json()["preview_digest"]})
+
+    return start

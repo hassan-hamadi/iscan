@@ -91,7 +91,7 @@ def _setup_repo_and_two_results(client, tmp_path: Path, monkeypatch, *, provider
     return repo, report_id, [results[0]["id"], results[1]["id"]], secret
 
 
-def test_outbound_preview_audit_log_and_clear_interactions(client, tmp_path, monkeypatch, mock_http, wait_attempt):
+def test_outbound_preview_audit_log_and_clear_interactions(client, tmp_path, monkeypatch, mock_http, wait_attempt, start_review):
     _, report_id, (r1, _), secret = _setup_repo_and_two_results(client, tmp_path, monkeypatch, provider="OpenAI")
     p2 = client.post("/api/projects", json={"name": "Other Project"}).json()
 
@@ -154,7 +154,7 @@ def test_outbound_preview_audit_log_and_clear_interactions(client, tmp_path, mon
         return httpx2.Response(200, stream=httpx2.ByteStream(json.dumps(payload).encode()))
 
     mock_http(respond)
-    aid = client.post(f"/api/projects/1/results/{r1}/reviews", json={}).json()["id"]
+    aid = start_review(client, 1, r1).json()["id"]
     done = wait_attempt(client, 1, r1, aid)
     assert done["state"] == "completed"
     assert done["input_rate"] == 2.5 and done["output_rate"] == 10.0
@@ -188,7 +188,7 @@ def test_outbound_preview_audit_log_and_clear_interactions(client, tmp_path, mon
     assert secret.encode() not in app.DATABASE.read_bytes()
 
 
-def test_spending_pause_manual_raise_resume_and_finish_unresolved(client, tmp_path, monkeypatch, mock_http, wait_attempt):
+def test_spending_pause_manual_raise_resume_and_finish_unresolved(client, tmp_path, monkeypatch, mock_http, wait_attempt, start_review):
     _, _, (r1, r2), _ = _setup_repo_and_two_results(client, tmp_path, monkeypatch, provider="OpenAI")
 
     # Verify default limits and reject automatic increases.
@@ -248,7 +248,7 @@ def test_spending_pause_manual_raise_resume_and_finish_unresolved(client, tmp_pa
     mock_http(respond)
 
     # Start r1 -> pauses BEFORE Turn 2 at per_run limit with Turn 1 progress preserved!
-    a1_id = client.post(f"/api/projects/1/results/{r1}/reviews", json={}).json()["id"]
+    a1_id = start_review(client, 1, r1).json()["id"]
     paused = wait_attempt(client, 1, r1, a1_id)
     assert paused["state"] == "paused"
     assert "per-run spending limit" in paused["pause_reason"].lower()
@@ -288,7 +288,7 @@ def test_spending_pause_manual_raise_resume_and_finish_unresolved(client, tmp_pa
     assert any("daily spend" in w.lower() for w in spend_now["warnings"])
 
     # Starting r2 hits daily limit ($2.00 + ~$2.83 > $2.40) -> pauses immediately; test Finish unresolved!
-    a2_id = client.post(f"/api/projects/1/results/{r2}/reviews", json={}).json()["id"]
+    a2_id = start_review(client, 1, r2).json()["id"]
     paused_r2 = wait_attempt(client, 1, r2, a2_id)
     assert paused_r2["state"] == "paused"
     assert "daily spending limit" in paused_r2["pause_reason"].lower()
@@ -302,14 +302,14 @@ def test_spending_pause_manual_raise_resume_and_finish_unresolved(client, tmp_pa
     assert u_data["layers"]["route_middleware"]["reason"] == "spending_limit_paused"
 
 
-def test_reservation_covers_full_output_cap(client, tmp_path, monkeypatch, mock_http, wait_attempt):
+def test_reservation_covers_full_output_cap(client, tmp_path, monkeypatch, mock_http, wait_attempt, start_review):
     """A limit that would fit a small output reservation but not the request's real cap pauses before sending."""
     _, _, (r1, _), _ = _setup_repo_and_two_results(client, tmp_path, monkeypatch, provider="OpenAI")
     client.put("/api/settings/pricing", json={
         "provider": "OpenAI", "model": "gpt-demo", "input_rate": 500.0, "output_rate": 500.0,
     }).raise_for_status()
     limits = {"per_day_usd": 10.00, "per_month_usd": 25.00, "warning_pct": 80, "max_concurrency": 1, "auto_increase": False}
-    # Turn 1 is ~1,560 input tokens: ~$1.29 with 1,024 output tokens reserved, ~$2.83 with the full 4,096.
+    # Turn 1 is ~2,050 input tokens: ~$1.54 with 1,024 output tokens reserved, ~$3.07 with the full 4,096.
     client.put("/api/settings/spending", json={**limits, "per_run_usd": 2.00}).raise_for_status()
     bodies = []
 
@@ -338,19 +338,19 @@ def test_reservation_covers_full_output_cap(client, tmp_path, monkeypatch, mock_
         return httpx2.Response(200, stream=httpx2.ByteStream(json.dumps(payload).encode()))
 
     mock_http(respond)
-    a1 = client.post(f"/api/projects/1/results/{r1}/reviews", json={}).json()["id"]
+    a1 = start_review(client, 1, r1).json()["id"]
     paused = wait_attempt(client, 1, r1, a1)
     assert paused["state"] == "paused" and paused["steps_used"] == 0
     assert "per-run spending limit" in paused["pause_reason"].lower()
     assert bodies == []
 
-    client.put("/api/settings/spending", json={**limits, "per_run_usd": 3.00}).raise_for_status()
+    client.put("/api/settings/spending", json={**limits, "per_run_usd": 3.50}).raise_for_status()
     client.post(f"/api/projects/1/results/{r1}/reviews/{a1}/resume").raise_for_status()
     assert wait_attempt(client, 1, r1, a1)["state"] == "completed"
     assert [b["max_completion_tokens"] for b in bodies] == [llm.MAX_OUTPUT_TOKENS]
 
 
-def test_concurrent_workers_and_inflight_reservation_coordination(client, tmp_path, monkeypatch, mock_http, wait_attempt):
+def test_concurrent_workers_and_inflight_reservation_coordination(client, tmp_path, monkeypatch, mock_http, wait_attempt, start_review):
     _, _, (r1, r2), _ = _setup_repo_and_two_results(client, tmp_path, monkeypatch, provider="Ollama")
 
     # Configure concurrency = 2 and test that two reviews genuinely run in parallel (barrier of 2!).
@@ -383,8 +383,8 @@ def test_concurrent_workers_and_inflight_reservation_coordination(client, tmp_pa
         return httpx2.Response(200, stream=httpx2.ByteStream(json.dumps(payload).encode()))
 
     mock_http(respond)
-    a1 = client.post(f"/api/projects/1/results/{r1}/reviews", json={}).json()["id"]
-    a2 = client.post(f"/api/projects/1/results/{r2}/reviews", json={}).json()["id"]
+    a1 = start_review(client, 1, r1).json()["id"]
+    a2 = start_review(client, 1, r2).json()["id"]
     done1 = wait_attempt(client, 1, r1, a1)
     done2 = wait_attempt(client, 1, r2, a2)
     assert done1["state"] == "completed" and done2["state"] == "completed"
@@ -393,7 +393,7 @@ def test_concurrent_workers_and_inflight_reservation_coordination(client, tmp_pa
     assert done1["tokens_per_sec"] is not None and done1["tokens_per_sec"] > 0
 
 
-def test_inflight_reservation_blocks_second_concurrent_request_over_daily_limit(client, tmp_path, monkeypatch, mock_http, wait_attempt):
+def test_inflight_reservation_blocks_second_concurrent_request_over_daily_limit(client, tmp_path, monkeypatch, mock_http, wait_attempt, start_review):
     _, _, (r1, r2), _ = _setup_repo_and_two_results(client, tmp_path, monkeypatch, provider="OpenAI")
     # $500/1M rates; each turn reserves ~$2.83. Daily limit $4.00 fits 1 in-flight request, NOT 2 simultaneously!
     client.put("/api/settings/pricing", json={
@@ -440,10 +440,10 @@ def test_inflight_reservation_blocks_second_concurrent_request_over_daily_limit(
 
     mock_http(respond)
     try:
-        a1 = client.post(f"/api/projects/1/results/{r1}/reviews", json={}).json()["id"]
+        a1 = start_review(client, 1, r1).json()["id"]
         assert entered.wait(2)
         # While a1 is mid-flight holding a ~$2.83 reservation, enqueue a2 -> a2 MUST pause on daily limit!
-        a2 = client.post(f"/api/projects/1/results/{r2}/reviews", json={}).json()["id"]
+        a2 = start_review(client, 1, r2).json()["id"]
         paused2 = wait_attempt(client, 1, r2, a2)
         assert paused2["state"] == "paused"
         assert "daily spending limit" in paused2["pause_reason"].lower()
@@ -495,7 +495,7 @@ def test_connection_test_privacy_audit_skips_local_credential_409(client, monkey
     assert audit["entries"][0]["input_tokens"] == 5
 
 
-def test_resume_after_policy_edit_and_delete_preserves_provenance(client, tmp_path, monkeypatch, mock_http, wait_attempt):
+def test_resume_after_policy_edit_and_delete_preserves_provenance(client, tmp_path, monkeypatch, mock_http, wait_attempt, start_review):
     _, _, (r1, r2), _ = _setup_repo_and_two_results(client, tmp_path, monkeypatch, provider="OpenAI")
     policy = client.get("/api/projects/1/knowledge", params={"type": "access_policy"}).json()["entries"][0]
     policy_id = policy["id"]
@@ -545,7 +545,7 @@ def test_resume_after_policy_edit_and_delete_preserves_provenance(client, tmp_pa
     mock_http(respond)
 
     # Case A: Edit policy (v1 -> v2) while attempt is paused; resumed attempt must record v1 and flag Needs recheck!
-    a1_id = client.post(f"/api/projects/1/results/{r1}/reviews", json={}).json()["id"]
+    a1_id = start_review(client, 1, r1).json()["id"]
     paused1 = wait_attempt(client, 1, r1, a1_id)
     assert paused1["state"] == "paused" and paused1["steps_used"] == 1
 
@@ -576,7 +576,7 @@ def test_resume_after_policy_edit_and_delete_preserves_provenance(client, tmp_pa
         "per_run_usd": 3.20, "per_day_usd": 15.00, "per_month_usd": 25.00,
         "warning_pct": 80, "max_concurrency": 1, "auto_increase": False,
     }).raise_for_status()
-    a2_id = client.post(f"/api/projects/1/results/{r2}/reviews", json={}).json()["id"]
+    a2_id = start_review(client, 1, r2).json()["id"]
     paused2 = wait_attempt(client, 1, r2, a2_id)
     assert paused2["state"] == "paused" and paused2["steps_used"] == 1
 
@@ -712,11 +712,20 @@ def test_pre_2d_review_attempts_migration_preserves_data_and_links(tmp_path, mon
         """)
 
     app.initialize()
+    # Running the migrations again on the upgraded database changes nothing.
+    app.initialize()
 
     with closing(app.connect()) as db:
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
-        row = db.execute("SELECT id, summary, pause_reason, checkpoint_json FROM review_attempts WHERE id = 7").fetchone()
+        row = db.execute("""
+            SELECT id, summary, pause_reason, checkpoint_json, budget_mode, tool_calls_json, stop_reason,
+                   approved_payload_json
+            FROM review_attempts WHERE id = 7
+        """).fetchone()
         assert row is not None and row["summary"] == "Legacy summary"
+        # Older attempts were reviewed under the cumulative input budget.
+        assert row["budget_mode"] == "cumulative"
+        assert row["tool_calls_json"] is None and row["stop_reason"] is None and row["approved_payload_json"] is None
         assert db.execute("SELECT id, path FROM review_read_ledger WHERE attempt_id = 7").fetchall()[0]["id"] == 3
         assert db.execute("SELECT id, text FROM review_evidence_refs WHERE attempt_id = 7").fetchall()[0]["id"] == 5
         link = db.execute("SELECT id, entry_id, version_id FROM attempt_knowledge_links WHERE attempt_id = 7").fetchone()

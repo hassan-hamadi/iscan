@@ -24,9 +24,16 @@ def initialize(db: sqlite3.Connection) -> None:
             categories_json TEXT NOT NULL DEFAULT '[]',
             files_json TEXT NOT NULL DEFAULT '[]',
             input_tokens INTEGER,
-            output_tokens INTEGER
+            output_tokens INTEGER,
+            note TEXT
         )
     """)
+    columns = {row[1] for row in db.execute("PRAGMA table_info(outbound_transmissions)")}
+    if "note" not in columns:
+        db.execute("ALTER TABLE outbound_transmissions ADD COLUMN note TEXT")
+    if "redactions_json" not in columns:
+        # Secret redactions by kind in the content first sent on this turn. NULL for rows recorded before.
+        db.execute("ALTER TABLE outbound_transmissions ADD COLUMN redactions_json TEXT")
     db.execute("CREATE INDEX IF NOT EXISTS outbound_project ON outbound_transmissions(project_id, id)")
 
 
@@ -51,6 +58,8 @@ def record_transmission(
     files: list[str],
     input_tokens: int | None = None,
     output_tokens: int | None = None,
+    note: str | None = None,
+    redactions: dict[str, int] | None = None,
 ) -> int:
     unique_cats = sorted({c for c in categories if c})
     unique_files = sorted({f for f in files if f})
@@ -59,9 +68,9 @@ def record_transmission(
     return db.execute("""
         INSERT INTO outbound_transmissions(
             project_id, attempt_id, provider, endpoint, model, kind,
-            categories_json, files_json, input_tokens, output_tokens
+            categories_json, files_json, input_tokens, output_tokens, note, redactions_json
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         project_id,
         attempt_id,
@@ -73,6 +82,8 @@ def record_transmission(
         json.dumps(unique_files, ensure_ascii=False),
         input_tokens,
         output_tokens,
+        note,
+        json.dumps(dict(sorted((redactions or {}).items())), ensure_ascii=False),
     )).lastrowid
 
 
@@ -80,7 +91,7 @@ def audit_log(db: sqlite3.Connection, project_id: int, before: int | None = None
     projects.get(db, project_id)
     rows = db.execute("""
         SELECT id, attempt_id, created, provider, endpoint, model, kind,
-               categories_json, files_json, input_tokens, output_tokens
+               categories_json, files_json, input_tokens, output_tokens, note, redactions_json
         FROM outbound_transmissions
         WHERE project_id = ? AND (? IS NULL OR id < ?)
         ORDER BY id DESC
@@ -101,18 +112,23 @@ def audit_log(db: sqlite3.Connection, project_id: int, before: int | None = None
             "files": json.loads(r["files_json"]),
             "input_tokens": r["input_tokens"],
             "output_tokens": r["output_tokens"],
+            "note": r["note"],
+            "redactions": json.loads(r["redactions_json"]) if r["redactions_json"] else {},
         }
         for r in rows[:25]
     ]
 
     all_rows = db.execute(
-        "SELECT provider, categories_json, files_json FROM outbound_transmissions WHERE project_id = ?",
+        "SELECT provider, categories_json, files_json, redactions_json FROM outbound_transmissions WHERE project_id = ?",
         (project_id,),
     ).fetchall()
     providers: dict[str, int] = {}
     categories: dict[str, int] = {}
     distinct_files: set[str] = set()
+    redactions: dict[str, int] = {}
     for row in all_rows:
+        for kind, count in (json.loads(row["redactions_json"]) if row["redactions_json"] else {}).items():
+            redactions[kind] = redactions.get(kind, 0) + int(count)
         providers[row["provider"]] = providers.get(row["provider"], 0) + 1
         for cat in json.loads(row["categories_json"]):
             categories[cat] = categories.get(cat, 0) + 1
@@ -127,6 +143,7 @@ def audit_log(db: sqlite3.Connection, project_id: int, before: int | None = None
             "providers": providers,
             "categories": categories,
             "distinct_files": len(distinct_files),
+            "redactions": dict(sorted(redactions.items())),
         },
     }
 
@@ -140,14 +157,21 @@ def clear_interactions(db: sqlite3.Connection, project_id: int) -> dict[str, Any
         SELECT 1 FROM review_attempts a
         JOIN report_results rr ON rr.id = a.result_id
         JOIN reports r ON r.id = rr.report_id
-        WHERE r.project_id = ? AND a.state IN ('queued', 'running')
+        WHERE r.project_id = ? AND a.state IN ('queued', 'running', 'waiting')
         LIMIT 1
     """, (project_id,)).fetchone()
     if active is not None:
-        raise HTTPException(409, "Wait for running AI reviews in this project to finish before clearing local interactions.")
+        raise HTTPException(
+            409,
+            "Wait for queued, running or waiting AI reviews in this project to finish, or cancel them, "
+            "before clearing local interactions.",
+        )
 
     transmissions_deleted = db.execute(
         "DELETE FROM outbound_transmissions WHERE project_id = ?", (project_id,),
+    ).rowcount
+    transcripts_deleted = db.execute(
+        "DELETE FROM review_transcripts WHERE project_id = ?", (project_id,),
     ).rowcount
     tests_deleted = db.execute(
         "DELETE FROM connection_tests WHERE project_id = ?", (project_id,),
@@ -167,6 +191,7 @@ def clear_interactions(db: sqlite3.Connection, project_id: int) -> dict[str, Any
             "transmissions": transmissions_deleted,
             "connection_tests": tests_deleted,
             "review_attempts": attempts_deleted,
+            "transcripts": transcripts_deleted,
         },
         "notice": (
             "Cleared locally stored model interactions in iscan. "

@@ -647,6 +647,11 @@ def delete_entry(db: sqlite3.Connection, project_id: int, entry_id: int) -> None
                 raw_fragments.add(val)
     # Scrub longest strings first so full bodies are replaced before shorter titles.
     fragments = sorted(raw_fragments, key=len, reverse=True)
+    # Checkpoints, approved payloads and transcripts hold model messages whose content is JSON encoded
+    # as a string (the first turn, tool results). Quotes and newlines in the deleted text appear escaped
+    # there, so those records are scrubbed for the escaped form as well.
+    escaped = {json.dumps(frag, ensure_ascii=False)[1:-1] for frag in fragments} - set(fragments)
+    message_fragments = sorted(set(fragments) | escaped, key=len, reverse=True)
 
     linked_attempts = [
         r["attempt_id"]
@@ -664,7 +669,7 @@ def delete_entry(db: sqlite3.Connection, project_id: int, entry_id: int) -> None
     def _scrub_checkpoint(raw_cp: str | None) -> str | None:
         if not raw_cp:
             return raw_cp
-        parsed_cp = _scrub_json_value(json.loads(raw_cp), fragments)
+        parsed_cp = _scrub_json_value(json.loads(raw_cp), message_fragments)
         if entry["entry_type"] == "access_policy" and isinstance(parsed_cp, dict):
             policies = parsed_cp.get("confirmed_policies")
             if isinstance(policies, list):
@@ -677,7 +682,7 @@ def delete_entry(db: sqlite3.Connection, project_id: int, entry_id: int) -> None
     for attempt_id in linked_attempts:
         row = db.execute("""
             SELECT confirmed_policy, summary, policy_question, layers_json, assumptions_json,
-                   gatekeeper_notes_json, checkpoint_json
+                   gatekeeper_notes_json, checkpoint_json, approved_payload_json
             FROM review_attempts WHERE id = ?
         """, (attempt_id,)).fetchone()
         if row is None:
@@ -703,12 +708,17 @@ def delete_entry(db: sqlite3.Connection, project_id: int, entry_id: int) -> None
         if new_notes:
             new_notes = json.dumps(_scrub_json_value(json.loads(new_notes), fragments), ensure_ascii=False)
         new_checkpoint = _scrub_checkpoint(row["checkpoint_json"])
+        new_payload = _scrub_checkpoint(row["approved_payload_json"])
         db.execute("""
             UPDATE review_attempts
             SET confirmed_policy = ?, summary = ?, policy_question = ?, layers_json = ?,
-                assumptions_json = ?, gatekeeper_notes_json = ?, checkpoint_json = ?
+                assumptions_json = ?, gatekeeper_notes_json = ?, checkpoint_json = ?,
+                approved_payload_json = ?
             WHERE id = ?
-        """, (new_confirmed or "", new_summary, new_question, new_layers, new_assumptions, new_notes, new_checkpoint, attempt_id))
+        """, (
+            new_confirmed or "", new_summary, new_question, new_layers, new_assumptions, new_notes,
+            new_checkpoint, new_payload, attempt_id,
+        ))
 
         # Scrub quoted deleted text from model-produced observations/assumptions created by the same attempt.
         derived_rows = db.execute("""
@@ -753,21 +763,37 @@ def delete_entry(db: sqlite3.Connection, project_id: int, entry_id: int) -> None
                 WHERE attempt_id = ? AND path = ? AND start_line = ? AND end_line = ?
             """, (attempt_id, entry["file_path"], entry["start_line"], entry["end_line"]))
 
-    # Also scrub paused attempts in this project that have not yet recorded attempt_knowledge_links.
+    # Also scrub queued, paused or failed attempts in this project that have not recorded
+    # attempt_knowledge_links but still hold a checkpoint or an approved payload snapshot.
     linked_set = set(linked_attempts)
-    paused_rows = db.execute("""
-        SELECT a.id, a.checkpoint_json
+    unlinked_rows = db.execute("""
+        SELECT a.id, a.checkpoint_json, a.approved_payload_json
         FROM review_attempts a
         JOIN report_results rr ON rr.id = a.result_id
         JOIN reports r ON r.id = rr.report_id
-        WHERE r.project_id = ? AND a.checkpoint_json IS NOT NULL
+        WHERE r.project_id = ? AND (a.checkpoint_json IS NOT NULL OR a.approved_payload_json IS NOT NULL)
     """, (project_id,)).fetchall()
-    for prow in paused_rows:
+    for prow in unlinked_rows:
         if prow["id"] in linked_set:
             continue
         scrubbed_cp = _scrub_checkpoint(prow["checkpoint_json"])
-        if scrubbed_cp != prow["checkpoint_json"]:
-            db.execute("UPDATE review_attempts SET checkpoint_json = ? WHERE id = ?", (scrubbed_cp, prow["id"]))
+        scrubbed_payload = _scrub_checkpoint(prow["approved_payload_json"])
+        if (scrubbed_cp, scrubbed_payload) != (prow["checkpoint_json"], prow["approved_payload_json"]):
+            db.execute(
+                "UPDATE review_attempts SET checkpoint_json = ?, approved_payload_json = ? WHERE id = ?",
+                (scrubbed_cp, scrubbed_payload, prow["id"]),
+            )
+
+    for trow in db.execute(
+        "SELECT attempt_id, messages_json FROM review_transcripts WHERE project_id = ?", (project_id,),
+    ).fetchall():
+        scrubbed = json.dumps(
+            _scrub_json_value(json.loads(trow["messages_json"]), message_fragments), ensure_ascii=False,
+        )
+        if scrubbed != trow["messages_json"]:
+            db.execute(
+                "UPDATE review_transcripts SET messages_json = ? WHERE attempt_id = ?", (scrubbed, trow["attempt_id"]),
+            )
 
     db.execute("DELETE FROM knowledge_fts WHERE entry_id = ?", (entry_id,))
     db.execute("DELETE FROM knowledge_entries WHERE id = ?", (entry_id,))

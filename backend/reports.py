@@ -199,6 +199,7 @@ def initialize(db: sqlite3.Connection):
             errors INTEGER NOT NULL,
             count INTEGER NOT NULL,
             results TEXT NOT NULL DEFAULT '[]',
+            scanned_commit TEXT,
             UNIQUE(project_id, digest)
         )
     """)
@@ -221,6 +222,7 @@ def initialize(db: sqlite3.Connection):
             unavailable TEXT,
             origin TEXT,
             metadata TEXT,
+            stale_state TEXT,
             UNIQUE(report_id, position)
         )
     """)
@@ -242,7 +244,11 @@ def initialize(db: sqlite3.Connection):
                     SELECT id, 1, created, digest, name, checkout, revision, errors, count, results FROM old_reports
                 """)
             else:
-                db.execute(f"INSERT INTO {name} SELECT * FROM old_{name}")
+                new_columns = {row[1] for row in db.execute(f"PRAGMA table_info({name})")}
+                shared = ", ".join(
+                    row[1] for row in db.execute(f"PRAGMA table_info(old_{name})") if row[1] in new_columns
+                )
+                db.execute(f"INSERT INTO {name}({shared}) SELECT {shared} FROM old_{name}")
             if name in sequences:
                 db.execute("UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = ?", (sequences[name], name))
         for name in reversed(tables):
@@ -261,13 +267,19 @@ def initialize(db: sqlite3.Connection):
         _insert_results(db, row["id"], json.loads(row["results"]))
         db.execute("UPDATE reports SET results = '[]' WHERE id = ?", (row["id"],))
 
+    # The git commit the checkout was at when the report was imported or scanned, and each result's
+    # stale-excerpt state. Both are added in place so existing rows keep their IDs.
+    for table, column in (("reports", "scanned_commit TEXT"), ("report_results", "stale_state TEXT")):
+        if column.split()[0] not in [row[1] for row in db.execute(f"PRAGMA table_info({table})")]:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
 
-SUMMARY = "id, created, name, checkout, revision, errors, count"
+
+SUMMARY = "id, created, name, checkout, revision, errors, count, scanned_commit"
 RESULT_SELECT = """
     SELECT
         rr.id, rr.report_id, rr.rule, rr.message, rr.severity, rr.path,
         rr.start_line AS start, rr.end_line AS end, rr.start_col, rr.end_col,
-        rr.source, rr.source_start, rr.source_end, rr.unavailable, rr.origin, rr.metadata,
+        rr.source, rr.source_start, rr.source_end, rr.unavailable, rr.origin, rr.metadata, rr.stale_state,
         rt.status AS triage_status, rt.note AS triage_note, rt.updated AS triage_updated
     FROM report_results rr
     LEFT JOIN result_triage rt ON rt.result_id = rr.id
@@ -298,7 +310,7 @@ def _insert_results(db: sqlite3.Connection, report_id: int, items: Iterable[dict
 def _serialize_result(row: sqlite3.Row) -> dict:
     required = ("id", "rule", "message", "severity", "path", "start", "end", "source", "unavailable")
     item = {key: row[key] for key in required}
-    for key in ("start_col", "end_col", "source_start", "source_end", "origin"):
+    for key in ("start_col", "end_col", "source_start", "source_end", "origin", "stale_state"):
         if row[key] is not None:
             item[key] = row[key]
     if row["metadata"] is not None:

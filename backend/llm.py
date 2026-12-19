@@ -1,6 +1,8 @@
 """Provider-agnostic tool-calling client for OpenAI-compatible and Anthropic APIs."""
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import json
 import time
 from typing import Any
@@ -13,13 +15,72 @@ MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 # Spend reservations use this same cap, so the cost reserved before a call covers the most the call can output.
 MAX_OUTPUT_TOKENS = 4096
 
+# Stop reasons that mean the reply was cut off at the output token cap.
+TRUNCATED_STOP_REASONS = frozenset({"length", "max_tokens"})
+
+# Anthropic documents that these models return HTTP 400 for any forced tool_choice
+# (https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools#forcing-tool-use).
+ANTHROPIC_NO_FORCED_TOOL_PREFIXES = (
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-fable-5-1",
+    "claude-fable-5-2",
+    "claude-mythos-5-1",
+    "claude-mythos-5-2",
+)
+
+
+def supports_forced_tool(provider: str, model: str) -> bool:
+    """Only Anthropic and OpenAI get tool_choice. Gemini, Ollama and Custom endpoints may ignore or reject it."""
+    if provider == "OpenAI":
+        return True
+    if provider == "Anthropic":
+        return not model.strip().lower().startswith(ANTHROPIC_NO_FORCED_TOOL_PREFIXES)
+    return False
+
+
+# A provider's Retry-After is honored only inside these bounds, in seconds.
+RETRY_AFTER_MIN_SECONDS = 1.0
+RETRY_AFTER_MAX_SECONDS = 15 * 60.0
+
+
+def parse_retry_after(value: str | None, now: datetime | None = None) -> float | None:
+    """Read a Retry-After header given as delay seconds or an HTTP date, clamped to 1 second to 15 minutes."""
+    if value is None:
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    if raw.isdigit():
+        seconds = float(raw)
+    else:
+        try:
+            when = parsedate_to_datetime(raw)
+        except (TypeError, ValueError, IndexError):
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        seconds = (when - (now or datetime.now(timezone.utc))).total_seconds()
+    return min(RETRY_AFTER_MAX_SECONDS, max(RETRY_AFTER_MIN_SECONDS, seconds))
+
 
 class LLMError(Exception):
     """User-safe provider or transport error that never embeds credentials."""
 
-    def __init__(self, message: str, *, sent: bool = True):
+    def __init__(
+        self,
+        message: str,
+        *,
+        sent: bool = True,
+        status: int | None = None,
+        retry_after: float | None = None,
+        timed_out: bool = False,
+    ):
         super().__init__(message)
         self.sent = sent
+        self.status = status
+        self.retry_after = retry_after
+        self.timed_out = timed_out
 
 
 @dataclass
@@ -251,8 +312,12 @@ def chat_with_tools(
     max_output_tokens: int = MAX_OUTPUT_TOKENS,
     temperature: float | None = None,
     timeout: float = 120.0,
+    force_tool: str | None = None,
 ) -> LLMResponse:
     url = connections.endpoint(provider, base_url)
+    if force_tool is not None and not any(tool["name"] == force_tool for tool in tools):
+        raise LLMError("The forced tool is not among the offered tools.", sent=False)
+    forced = force_tool is not None and supports_forced_tool(provider, model)
     headers = {"Accept-Encoding": "identity"}
     if provider == "Anthropic":
         if not api_key:
@@ -273,6 +338,8 @@ def chat_with_tools(
                 }
                 for tool in tools
             ]
+        if forced:
+            body["tool_choice"] = {"type": "tool", "name": force_tool}
         if temperature is not None:
             body["temperature"] = temperature
     else:
@@ -295,6 +362,8 @@ def chat_with_tools(
                 }
                 for tool in tools
             ]
+        if forced:
+            body["tool_choice"] = {"type": "function", "function": {"name": force_tool}}
         if temperature is not None:
             body["temperature"] = temperature
 
@@ -304,7 +373,9 @@ def chat_with_tools(
             with client.stream("POST", url, headers=headers, json=body) as response:
                 if not response.is_success:
                     raise LLMError(
-                        f"Provider returned HTTP {response.status_code}. Check the endpoint, credentials, and model."
+                        f"Provider returned HTTP {response.status_code}. Check the endpoint, credentials, and model.",
+                        status=response.status_code,
+                        retry_after=parse_retry_after(response.headers.get("retry-after")),
                     )
                 raw = bytearray()
                 for chunk in response.iter_raw():
@@ -317,7 +388,7 @@ def chat_with_tools(
     except LLMError:
         raise
     except httpx2.TimeoutException:
-        raise LLMError("Model request timed out. Check the endpoint or retry.") from None
+        raise LLMError("Model request timed out. Check the endpoint or retry.", timed_out=True) from None
     except (httpx2.HTTPError, httpx2.InvalidURL, UnicodeError):
         raise LLMError("Could not reach the model provider. Check the endpoint and credentials.") from None
     except (ValueError, KeyError, IndexError, TypeError, RecursionError):

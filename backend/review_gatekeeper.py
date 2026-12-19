@@ -11,6 +11,10 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StringConstraint
 Outcome = Literal["matches_policy", "conflicts_with_policy", "open_question"]
 LayerStatus = Literal["checked", "not_applicable", "unread"]
 LAYER_NAMES = ("route_middleware", "controller_view", "policy_permission", "model_scope")
+# Every object access has a handler and a data access, so these layers can never be not applicable.
+REQUIRED_CHECKED_LAYERS = ("controller_view", "model_scope")
+# Two layers may share one range legitimately (a view whose query filters inline). Three or more is suspicious.
+SHARED_RANGE_NOTE_THRESHOLD = 3
 
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 MediumText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)]
@@ -248,15 +252,18 @@ def apply_gatekeeper(
     # Invariant 1: Every cited range across all four layers must be backed by the server-side read ledger.
     invalid: list[str] = []
     seen_refs: list[tuple[str, int, int]] = []
-    seen_set: set[tuple[str, int, int]] = set()
+    layers_by_ref: dict[tuple[str, int, int], list[str]] = {}
     for layer_name, layer in submission.layers.items():
         for ref in layer.evidence:
             key = (ref.path, ref.start_line, ref.end_line)
             if not ledger.covers(*key):
                 invalid.append(f"{layer_name}: {ref.path}:{ref.start_line}-{ref.end_line}")
-            elif key not in seen_set:
-                seen_set.add(key)
+                continue
+            if key not in layers_by_ref:
+                layers_by_ref[key] = []
                 seen_refs.append(key)
+            if layer_name not in layers_by_ref[key]:
+                layers_by_ref[key].append(layer_name)
 
     if invalid:
         return GatekeeperResult(
@@ -294,6 +301,30 @@ def apply_gatekeeper(
                 notes.append(
                     f"Tracing reached the context budget ({reason_text}). Extend the allowance to inspect additional files."
                 )
+
+    # Invariant 2b: A policy verdict needs the handler and the data access actually checked.
+    # Unread layers already downgraded above with their own note, so only not_applicable is named here.
+    not_applicable_required = [
+        name for name in REQUIRED_CHECKED_LAYERS
+        if getattr(submission.layers, name).status == "not_applicable"
+    ]
+    if not_applicable_required and raw_outcome != "open_question":
+        final_outcome = "open_question"
+        named = " and ".join(f"'{name}'" for name in not_applicable_required)
+        notes.append(
+            f"Downgraded from {raw_outcome} to open_question because {named} "
+            f"{'is' if len(not_applicable_required) == 1 else 'are'} marked not_applicable. "
+            "Every object access has a handler and a data access, so controller_view and model_scope "
+            "must be checked for a policy verdict."
+        )
+
+    for key in seen_refs:
+        sharing = layers_by_ref[key]
+        if len(sharing) >= SHARED_RANGE_NOTE_THRESHOLD:
+            notes.append(
+                f"The same cited range {key[0]}:{key[1]}-{key[2]} is the evidence for {len(sharing)} layers "
+                f"({', '.join(sharing)}). Check that each layer was traced separately."
+            )
 
     # Invariant 3: Missing confirmed access policy keeps the verdict as open_question.
     has_policy = bool(confirmed_policies) or bool(confirmed_policy and confirmed_policy.strip())

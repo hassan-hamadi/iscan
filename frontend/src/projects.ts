@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react'
+import type { IgnoreOverrides } from './readScope'
 
 export interface Project {
   id: number
@@ -6,6 +7,7 @@ export interface Project {
   checkout_path: string | null
   profile_id: number | null
   model: string | null
+  ignore_overrides: IgnoreOverrides
 }
 
 export const ProjectContext = createContext<Project | null>(null)

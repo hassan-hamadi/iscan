@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { CheckCircle2, Eye, Globe, Laptop, Trash2 } from 'lucide-react'
 import { request } from './api'
 import { useProject } from './projects'
+import { formatRedactions, totalRedactions, type RedactionCounts } from './readScope'
 
 type Transmission = {
   id: number
@@ -16,6 +17,8 @@ type Transmission = {
   files: string[]
   input_tokens: number | null
   output_tokens: number | null
+  note: string | null
+  redactions: RedactionCounts
 }
 
 type AuditPage = {
@@ -26,6 +29,7 @@ type AuditPage = {
     providers: Record<string, number>
     categories: Record<string, number>
     distinct_files: number
+    redactions: RedactionCounts
   }
 }
 
@@ -87,13 +91,19 @@ export function PrivacyAudit() {
   return <section className="connectionHistory privacyAudit">
     <div className="panelTitle">
       <h2><Eye aria-hidden="true"/>Outbound privacy audit</h2>
-      {data && <small>{data.totals.transmissions} recorded · {data.totals.distinct_files} files</small>}
+      {data && <small>
+        {data.totals.transmissions} recorded · {data.totals.distinct_files} files · {totalRedactions(data.totals.redactions)} redactions
+      </small>}
     </div>
     <div className="inside">
       <p className="privacyAuditIntro">
         Automatic record of which provider received which data categories and file paths for <strong>{project.name}</strong>.
-        API keys are never recorded or transmitted in content.
+        API keys are never recorded or transmitted in content. Likely secrets in code are replaced with
+        [REDACTED:kind] before sending, and the counts are listed below.
       </p>
+      {data && totalRedactions(data.totals.redactions) > 0 && <p className="auditNote">
+        Redacted in all requests: {formatRedactions(data.totals.redactions)}
+      </p>}
       {notice && <p role="status" className="statusNotice"><CheckCircle2 aria-hidden="true"/> {notice}</p>}
       {error && <p role="alert">{error}</p>}
       <div className="privacyClearBar">
@@ -102,7 +112,7 @@ export function PrivacyAudit() {
           <Trash2 aria-hidden="true"/>Clear local model interactions
         </button> : <div className="privacyConfirmBox">
           <p>
-            Clear locally stored model interactions (audit entries, AI attempts, and connection tests) for <strong>{project.name}</strong>?
+            Clear locally stored model interactions (audit entries, AI attempts, model transcripts, and connection tests) for <strong>{project.name}</strong>?
             This deletes local copies held by iscan only and cannot remove data already received by an external provider.
             Saved reports, manual triage, manual evidence, knowledge entries, and spending totals remain intact.
           </p>
@@ -140,6 +150,10 @@ export function PrivacyAudit() {
       {item.files.length > 0 && <div className="auditFiles">
         <small>Files: {item.files.join(', ')}</small>
       </div>}
+      {totalRedactions(item.redactions) > 0 && <small className="auditNote">
+        Redacted in this request: {formatRedactions(item.redactions)}
+      </small>}
+      {item.note && <small className="auditNote">{item.note}</small>}
     </div>)}
     {data?.more && <button type="button" className="secondary" disabled={busy} onClick={loadOlder}>Older transmissions</button>}
   </section>
